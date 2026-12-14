@@ -36,9 +36,8 @@ export default {
     padding: 0;
 
     .brand-icon {
-        width: 22px;
-        height: 22px;
-        border-radius: 5px;
+        width: 24px;
+        height: 24px;
         object-fit: contain;
         flex-shrink: 0;
     }
