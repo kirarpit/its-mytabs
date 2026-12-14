@@ -138,7 +138,7 @@ export default defineComponent({
                         this.zoomIn();
                     } else if (e.code === "KeyM") {
                         e.preventDefault();
-                        this.toggleMute();
+                        this.toggleMasterMute();
                     }
                 }
             },
@@ -1927,7 +1927,7 @@ export default defineComponent({
             this.applyMasterVolume();
         },
 
-        toggleMute() {
+        toggleMasterMute() {
             if (this.currentAudio === "none") {
                 return;
             }
@@ -2523,7 +2523,7 @@ export default defineComponent({
                         <button
                             type="button"
                             class="volume-mute-btn"
-                            @click="toggleMute()"
+                            @click="toggleMasterMute()"
                             :disabled='currentAudio === "none"'
                             :aria-label='isMuted || displayedVolume === 0 ? "Unmute" : "Mute"'
                             :title='isMuted || displayedVolume === 0 ? "Unmute (M)" : "Mute (M)"'
