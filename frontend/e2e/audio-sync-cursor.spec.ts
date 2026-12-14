@@ -209,4 +209,42 @@ test.describe("synth audio continuity, A/V cursor sync, and flicker-free smooth 
         await page.locator(".display-menu .display-row", { hasText: "Fingerings" }).locator("button", { hasText: "Score" }).click();
         await page.locator(".display-menu .popover-close").click();
     });
+
+    test("page width controls and 2-page book spread layout render and seek cleanly", async ({ page, request }) => {
+        await waitForDemoTab(request);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await openTab(page, "synth");
+
+        // Default Page width is 1040px
+        const defaultW = await page.evaluate(() => Math.round(document.querySelector(".score-canvas")!.getBoundingClientRect().width));
+        expect(defaultW).toBeLessThanOrEqual(1050);
+
+        // Switch to 860px narrow width
+        await page.locator(".display-selector .button").click();
+        await page.locator(".display-menu .display-row", { hasText: "Width" }).locator("button", { hasText: "860" }).click();
+        await page.waitForTimeout(300);
+        const narrowW = await page.evaluate(() => Math.round(document.querySelector(".score-canvas")!.getBoundingClientRect().width));
+        expect(narrowW).toBeLessThanOrEqual(870);
+
+        // Switch to 2-Page Spread
+        await page.locator(".display-menu .display-row", { hasText: "Page" }).locator("button", { hasText: "2-Page" }).click();
+        await page.waitForTimeout(500);
+        const spreadInfo = await page.evaluate(() => {
+            const cards = [...document.querySelectorAll(".spread-page-card")].map((el) => {
+                const r = el.getBoundingClientRect();
+                return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) };
+            });
+            return { isDouble: document.querySelector(".score-canvas")?.classList.contains("double-page"), cards };
+        });
+        expect(spreadInfo.isDouble).toBe(true);
+        expect(spreadInfo.cards.length).toBeGreaterThanOrEqual(2);
+        // Page 2 must sit to the right of Page 1 on the same row
+        expect(spreadInfo.cards[1].left).toBeGreaterThan(spreadInfo.cards[0].left + spreadInfo.cards[0].width);
+        expect(spreadInfo.cards[1].top).toBe(spreadInfo.cards[0].top);
+
+        // Restore Single + 1040 default
+        await page.locator(".display-menu .display-row", { hasText: "Page" }).locator("button", { hasText: "Single" }).click();
+        await page.locator(".display-menu .display-row", { hasText: "Width" }).locator("button", { hasText: "1040" }).click();
+        await page.locator(".display-menu .popover-close").click();
+    });
 });

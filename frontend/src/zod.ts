@@ -20,5 +20,7 @@ export const SettingSchema = z.object({
     stretchForce: z.number().min(0.5).max(2).default(1),
     fingeringMode: z.enum(["score", "effect-band", "hidden"]).default("score"),
     visualSyncOffsetMs: z.number().min(-150).max(250).default(0),
+    pageWidth: z.enum(["narrow", "page", "wide", "full"]).default("page"),
+    pageLayout: z.enum(["single", "double"]).default("single"),
 });
 export type Setting = z.infer<typeof SettingSchema>;
