@@ -3223,97 +3223,6 @@ $youtube-height: 200px;
     }
 }
 
-.speed-menu {
-    left: 50%;
-    transform: translateX(-50%);
-    min-width: 268px;
-    max-width: min(300px, calc(100vw - 24px));
-
-    .speed-section {
-        padding: 9px 11px;
-        border-bottom: 1px solid var(--border-subtle);
-
-        &:last-child {
-            border-bottom: none;
-        }
-    }
-
-    .speed-slider-row {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-    }
-
-    .speed-slider {
-        flex: 1;
-        margin: 0;
-        height: 16px;
-        accent-color: var(--btn-primary-bg);
-    }
-
-    .speed-custom-box {
-        display: inline-flex;
-        align-items: center;
-        height: 26px;
-        padding: 0 6px;
-        gap: 2px;
-        border-radius: var(--radius-sm);
-        background-color: var(--bg-app);
-        border: 1px solid var(--border-strong);
-        font-size: 0.78rem;
-        color: var(--text-muted);
-    }
-
-    .speed-custom-input {
-        width: 38px;
-        background: transparent;
-        border: none;
-        outline: none;
-        color: var(--text-primary);
-        font-weight: 600;
-        text-align: right;
-        font-variant-numeric: tabular-nums;
-        padding: 0;
-        -moz-appearance: textfield;
-
-        &::-webkit-outer-spin-button,
-        &::-webkit-inner-spin-button {
-            -webkit-appearance: none;
-            margin: 0;
-        }
-    }
-
-    .speed-presets-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 4px;
-    }
-
-    .speed-preset-chip {
-        height: 26px;
-        border-radius: var(--radius-sm);
-        border: 1px solid var(--border-subtle);
-        background-color: var(--bg-app);
-        color: var(--text-secondary);
-        font-size: 0.76rem;
-        font-weight: 500;
-        font-variant-numeric: tabular-nums;
-        cursor: pointer;
-
-        &:hover {
-            background-color: var(--bg-hover);
-            color: var(--text-primary);
-        }
-
-        &.active {
-            background-color: var(--btn-primary-bg);
-            border-color: var(--btn-primary-bg);
-            color: var(--btn-primary-text);
-            font-weight: 600;
-        }
-    }
-}
-
 // Zoom
 .zoom-control {
     display: inline-flex;
@@ -3539,6 +3448,114 @@ $youtube-height: 200px;
         &::-webkit-inner-spin-button {
             -webkit-appearance: none;
             margin: 0;
+        }
+    }
+}
+
+// ============================================================
+// Speed Popover
+// ============================================================
+.speed-menu {
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 268px;
+    max-width: min(300px, calc(100vw - 24px));
+
+    .speed-section {
+        padding: 9px 11px;
+        border-bottom: 1px solid var(--border-subtle);
+
+        &:last-child {
+            border-bottom: none;
+        }
+    }
+
+    .speed-slider-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .speed-slider {
+        flex: 1;
+        margin: 0;
+        height: 16px;
+        accent-color: var(--btn-primary-bg);
+    }
+
+    .speed-custom-box {
+        display: inline-flex;
+        align-items: center;
+        height: 26px;
+        padding: 0 6px;
+        gap: 2px;
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-app);
+        border: 1px solid var(--border-strong);
+        font-size: 0.78rem;
+        color: var(--text-muted);
+    }
+
+    .speed-custom-input {
+        width: 38px;
+        background: transparent;
+        border: none;
+        outline: none;
+        color: var(--text-primary);
+        font-weight: 600;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        padding: 0;
+        -moz-appearance: textfield;
+
+        &::-webkit-outer-spin-button,
+        &::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+    }
+
+    .speed-presets-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 4px;
+    }
+
+    .speed-preset-chip {
+        height: 26px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-app);
+        color: var(--text-secondary);
+        font-size: 0.76rem;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        cursor: pointer;
+
+        &:hover {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &.active {
+            background-color: var(--btn-primary-bg);
+            border-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
+            font-weight: 600;
+        }
+    }
+
+    .reset-offset-btn {
+        background-color: var(--bg-subtle);
+        border: 1px solid var(--border-strong);
+        color: var(--text-secondary);
+        border-radius: 3px;
+        font-size: 0.68rem;
+        padding: 1px 6px;
+        cursor: pointer;
+
+        &:hover {
+            color: var(--text-primary);
         }
     }
 }
