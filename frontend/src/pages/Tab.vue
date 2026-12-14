@@ -68,6 +68,7 @@ export default defineComponent({
             currentModifiedTempo: 120,
             cursorSyncRaf: null,
             lastSynthPos: null,
+            lastRenderedTick: null,
             origCursorUpdateTick: null,
             tab: {},
             playing: false,
@@ -953,7 +954,48 @@ export default defineComponent({
                         perfTime: performance.now(),
                         isSeek: !!e.isSeek,
                     };
+                    if (e.isSeek) {
+                        this.lastRenderedTick = null;
+                    }
                 });
+
+                // Prevent alphaTab's per-beat CSS transition handler from fighting our 60fps
+                // rAF cursor positioning during live Smooth synth playback (which causes flicker).
+                this.api.customCursorHandler = {
+                    onAttach: (cursors) => this.api?._defaultCursorHandler?.onAttach(cursors),
+                    onDetach: (cursors) => this.api?._defaultCursorHandler?.onDetach(cursors),
+                    placeBarCursor: (barCursor, beatBounds) => {
+                        const barBounds = beatBounds.barBounds.masterBarBounds.visualBounds;
+                        barCursor.setBounds(barBounds.x, barBounds.y, barBounds.w, barBounds.h);
+                    },
+                    placeBeatCursor: (beatCursor, beatBounds, startBeatX) => {
+                        if (this.currentAudio === "synth" && this.playing && this.animatedCursor) {
+                            return;
+                        }
+                        if (this.api?._defaultCursorHandler) {
+                            this.api._defaultCursorHandler.placeBeatCursor(beatCursor, beatBounds, startBeatX);
+                        } else {
+                            const barBounds = beatBounds.barBounds.masterBarBounds.visualBounds;
+                            beatCursor.stopAnimation();
+                            beatCursor.setBounds(startBeatX, barBounds.y, 1, barBounds.h);
+                        }
+                    },
+                    transitionBeatCursor: (beatCursor, beatBounds, startBeatX, nextBeatX, duration, cursorMode) => {
+                        if (this.currentAudio === "synth" && this.playing && this.animatedCursor) {
+                            return;
+                        }
+                        if (this.api?._defaultCursorHandler) {
+                            this.api._defaultCursorHandler.transitionBeatCursor(
+                                beatCursor,
+                                beatBounds,
+                                startBeatX,
+                                nextBeatX,
+                                duration,
+                                cursorMode,
+                            );
+                        }
+                    },
+                };
 
                 if (typeof this.api._cursorUpdateTick === "function") {
                     const origCursorUpdateTick = this.api._cursorUpdateTick.bind(this.api);
@@ -1136,6 +1178,7 @@ export default defineComponent({
             this.stopCursorSyncLoop();
             this.origCursorUpdateTick = null;
             this.lastSynthPos = null;
+            this.lastRenderedTick = null;
             this.api?.destroy();
             this.api = undefined;
 
@@ -2039,6 +2082,7 @@ export default defineComponent({
         startCursorSyncLoop() {
             this.stopCursorSyncLoop();
             this.lastSynthPos = null;
+            this.lastRenderedTick = null;
 
             const step = () => {
                 if (!this.playing || !this.api) {
@@ -2059,12 +2103,22 @@ export default defineComponent({
                     const bpm = pos.modifiedTempo || this.currentModifiedTempo || 120;
                     const deltaTicks = Math.round((deltaMs * bpm * 960) / 60000);
                     const minTick = Math.min(0, pos.tick);
-                    const correctedTick = Math.max(minTick, pos.tick + deltaTicks);
+                    let correctedTick = Math.max(minTick, pos.tick + deltaTicks);
+
+                    // Dampen tiny (±5ms) worker postMessage arrival jitter so Smooth cursor never steps backward
+                    if (
+                        this.lastRenderedTick !== null &&
+                        correctedTick < this.lastRenderedTick &&
+                        this.lastRenderedTick - correctedTick < 300
+                    ) {
+                        correctedTick = this.lastRenderedTick;
+                    }
+                    this.lastRenderedTick = correctedTick;
+
                     this.origCursorUpdateTick(correctedTick, false, pos.cursorSpeed || 1, false, false);
 
                     // In Smooth mode, position the beat cursor directly at 60fps from correctedTick
-                    // instead of relying on alphaTab's per-beat CSS transitions (which add 2 rAF
-                    // frames of beginInvoke lag and overshoot across anacrusis / tempo boundaries).
+                    // instead of relying on alphaTab's per-beat CSS transitions.
                     if (this.animatedCursor && this.api._beatCursor && this.api._currentBeat && this.api._currentBeatBounds) {
                         const lookup = this.api._currentBeat;
                         const beatBounds = this.api._currentBeatBounds;
