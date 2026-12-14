@@ -2001,7 +2001,7 @@ export default defineComponent({
         },
 
         setVisualSyncOffset(ms) {
-            const val = Math.max(-150, Math.min(150, parseInt(ms, 10) || 0));
+            const val = Math.max(-150, Math.min(250, parseInt(ms, 10) || 0));
             this.setting.visualSyncOffsetMs = val;
             this.saveSetting();
         },
@@ -2011,7 +2011,9 @@ export default defineComponent({
          * fires playerPositionChanged and when those samples actually leave the speakers.
          * In ScriptProcessor mode (plain HTTP LAN), onaudioprocess writes 4096-frame buffers
          * scheduled +1 buffer ahead (e.playbackTime = ctx.currentTime + B) and immediately
-         * reports all 4096 frames as played (+B), totaling 2*B + outputLatency (~220-350ms).
+         * reports all 4096 frames as played (+B), totaling 2*B + baseLatency + outputLatency.
+         * Many desktop browsers (macOS/Windows Chrome, Safari) report outputLatency = 0 or
+         * only the HAL render buffer without OS mixer/DAC delay, so floor at 45ms.
          */
         getWebAudioLatencyMs() {
             if (this.currentAudio !== "synth" || !this.api?.player?.output) {
@@ -2023,18 +2025,15 @@ export default defineComponent({
                 return 0;
             }
             const sampleRate = ctx.sampleRate || 44100;
-            const outLatMs = (ctx.outputLatency || 0) * 1000;
+            const reportedOutLatMs = (ctx.outputLatency || 0) * 1000;
+            const outLatMs = Math.max(reportedOutLatMs, 45);
             const baseLatMs = (ctx.baseLatency || 0) * 1000;
-            // Subtract alphaTab's visual update pipeline delay (worker postMessage +
-            // beginInvoke rAF frames: 2 frames in Smooth cursor mode, 1 frame in Snap mode)
-            // so the cursor crosses the exact center of the notehead bulb at speaker onset.
-            const renderPipelineMs = this.animatedCursor ? 35 : 18;
             if (out._audioNode) {
                 const bufMs = (4096 / sampleRate) * 1000;
-                return Math.max(0, 2 * bufMs + outLatMs - renderPipelineMs);
+                return 2 * bufMs + baseLatMs + outLatMs;
             }
             const quantumMs = (128 / sampleRate) * 1000;
-            return Math.max(0, 2 * quantumMs + baseLatMs + outLatMs - renderPipelineMs);
+            return 2 * quantumMs + baseLatMs + outLatMs;
         },
 
         startCursorSyncLoop() {
@@ -2842,7 +2841,7 @@ export default defineComponent({
                             type="range"
                             class="form-range sync-slider"
                             min="-150"
-                            max="150"
+                            max="250"
                             step="5"
                             :value="setting.visualSyncOffsetMs || 0"
                             @input="setVisualSyncOffset($event.target.value)"

@@ -19,6 +19,6 @@ export const SettingSchema = z.object({
     barsPerRow: z.number().int().min(-1).max(16).default(-1),
     stretchForce: z.number().min(0.5).max(2).default(1),
     fingeringMode: z.enum(["score", "effect-band", "hidden"]).default("score"),
-    visualSyncOffsetMs: z.number().min(-150).max(150).default(0),
+    visualSyncOffsetMs: z.number().min(-150).max(250).default(0),
 });
 export type Setting = z.infer<typeof SettingSchema>;
