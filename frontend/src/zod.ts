@@ -6,14 +6,19 @@ export const SettingSchema = z.object({
     scoreColor: z.enum(["light", "dark"]).default("dark"),
     noteColor: z.enum(["rocksmith", "louis-bass-v", "none"]).default("rocksmith"),
     cursor: z.enum(["animated", "instant", "bar", "invisible"]).default(
-        "animated",
+        "instant",
     ),
     scrollMode: z.enum(ScrollMode).default(ScrollMode.Continuous),
     groupByArtist: z.boolean().default(false),
     showKeySignature: z.boolean().default(false),
     showSyncOffset: z.boolean().default(true),
-    scale: z.number().min(0.1).default(1),
+    scale: z.number().min(0.5).max(3).default(1),
     toolbarAutoHide: z.boolean().default(false),
     preferredInstrument: z.enum(["none", "bass", "guitar"]).default("none"),
+    fullContrastVoices: z.boolean().default(true),
+    barsPerRow: z.number().int().min(-1).max(16).default(-1),
+    stretchForce: z.number().min(0.5).max(2).default(1),
+    fingeringMode: z.enum(["score", "effect-band", "hidden"]).default("score"),
+    visualSyncOffsetMs: z.number().min(-150).max(150).default(0),
 });
 export type Setting = z.infer<typeof SettingSchema>;

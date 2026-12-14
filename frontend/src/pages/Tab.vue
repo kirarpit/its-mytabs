@@ -21,9 +21,12 @@ import { isLoggedIn } from "../auth-client.js";
 import { getKeySignature } from "../util.ts";
 import { countIn } from "../count-in.ts";
 import { setupSelection } from "../selection.ts";
+import { SettingSchema } from "../zod.ts";
 
 const alphaTab = await import("@coderline/alphatab");
-const { ScrollMode, StaveProfile } = alphaTab;
+const { FingeringMode, LayoutMode, NotationElement, PlayerOutputMode, ScrollMode, StaveProfile } = alphaTab;
+
+const ZOOM_STEPS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5];
 
 const speedActionBuffer = new ActionBuffer(1000);
 const syncOffsetYoutubeActionBuffer = new ActionBuffer(200);
@@ -58,6 +61,8 @@ export default defineComponent({
             tracks: [],
             showTrackList: false,
             showAudioList: false,
+            showDisplayMenu: false,
+            currentModifiedTempo: 120,
             tab: {},
             playing: false,
             enableCountIn: false,
@@ -86,7 +91,13 @@ export default defineComponent({
             keyEvents: (e) => {
                 // Do not handle these tagName, because the only input is sync point, it is weird when play space to test the sync point
                 // It will type a space in the input instead of playing the music
-                // element.tagName === "INPUT" || element.tagName === "TEXTAREA" || element.isContentEditable
+                const el = e.target;
+                const isEditable =
+                    el &&
+                    (el.tagName === "INPUT" ||
+                        el.tagName === "TEXTAREA" ||
+                        el.tagName === "SELECT" ||
+                        el.isContentEditable);
 
                 if (e.code === "Space") {
                     e.preventDefault();
@@ -108,6 +119,14 @@ export default defineComponent({
                 } else if (e.code === "KeyS") {
                     e.preventDefault();
                     this.playFromFirstBarContainingNotes(-2);
+                } else if (!isEditable && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                    if (e.key === "-" || e.code === "Minus" || e.code === "NumpadSubtract") {
+                        e.preventDefault();
+                        this.zoomOut();
+                    } else if (e.key === "=" || e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd") {
+                        e.preventDefault();
+                        this.zoomIn();
+                    }
                 }
             },
             setting: {},
@@ -118,7 +137,19 @@ export default defineComponent({
     },
     computed: {
         animatedCursor() {
-            return this.setting.cursor === "animated" || this.setting.scrollMode === ScrollMode.Smooth;
+            return this.setting.cursor === "animated";
+        },
+
+        zoomPercent() {
+            return Math.round((this.setting.scale ?? 1) * 100);
+        },
+
+        canZoomOut() {
+            return (this.setting.scale ?? 1) > ZOOM_STEPS[0] + 0.001;
+        },
+
+        canZoomIn() {
+            return (this.setting.scale ?? 1) < ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001;
         },
 
         syncMethod() {
@@ -410,6 +441,15 @@ export default defineComponent({
                         const list = this.$refs.audioList;
                         if (!sel.contains(e.target) && !list.contains(e.target)) {
                             this.showAudioList = false;
+                        }
+                    }
+
+                    // Display popover
+                    if (this.showDisplayMenu) {
+                        const sel = this.$refs.displaySelector;
+                        const menu = this.$refs.displayMenu;
+                        if (sel && menu && !sel.contains(e.target) && !menu.contains(e.target)) {
+                            this.showDisplayMenu = false;
                         }
                     }
                 } catch (err) {
@@ -801,34 +841,20 @@ export default defineComponent({
                     reject(new Error("Container element not found"));
                 }
 
-                let displayResources = {
-                    tablatureFont: "bold 14px Arial",
-                    barNumberColor: "#6D6D6D",
-                };
+                const displayResources = this.getDisplayResourcesJson();
 
-                if (this.setting.scoreColor === "dark") {
-                    displayResources = {
-                        ...displayResources,
-                        staffLineColor: "#6D6D6D",
-                        barSeparatorColor: "#6D6D6D",
-                        mainGlyphColor: "#A4A4A4",
-                        secondaryGlyphColor: "#A4A4A4",
-                        scoreInfoColor: "#A3A3A3",
-                        barNumberColor: "#6D6D6D",
-                    };
-                }
+                const layoutMode =
+                    this.setting.scoreStyle === "horizontal-tab"
+                        ? LayoutMode.Horizontal
+                        : LayoutMode.Page;
 
-                let layoutMode = undefined;
-
-                if (this.setting.scoreStyle === "horizontal-tab") {
-                    layoutMode = alphaTab.LayoutMode.Horizontal;
-                    this.$emit("setFixedHeader", true);
-                }
+                this.$emit("setFixedHeader", this.setting.scoreStyle === "horizontal-tab");
 
                 this.api = new alphaTab.AlphaTabApi(this.$refs.bassTabContainer, {
                     notation: {
                         // Hide tab rhythm when the score staff is visible (Tab + Score)
                         rhythmMode: alphaTab.TabRhythmMode.Automatic,
+                        fingeringMode: this.getAlphaTabFingeringMode(),
                         elements: {
                             scoreTitle: false,
                             scoreSubTitle: false,
@@ -838,6 +864,7 @@ export default defineComponent({
                             scoreMusic: false,
                             scoreWordsAndMusic: false,
                             scoreCopyright: false,
+                            effectFingering: (this.setting.fingeringMode || "score") !== "hidden",
                         },
                     },
                     core: {
@@ -853,6 +880,8 @@ export default defineComponent({
                         enableCursor: true,
                         enableAnimatedBeatCursor: this.animatedCursor,
                         enableUserInteraction: true,
+                        outputMode: PlayerOutputMode.WebAudioAudioWorklets,
+                        bufferTimeInMilliseconds: 150,
                         soundFont: "/soundfont/sonivox.sf2",
                         // Avoid initial scroll jump in scroll mode, which make it unable to see the title
                         scrollMode: ScrollMode.Off,
@@ -864,8 +893,32 @@ export default defineComponent({
                         resources: displayResources,
                         layoutMode,
                         scale: this.setting.scale,
+                        barsPerRow: this.setting.barsPerRow ?? -1,
+                        stretchForce: this.setting.stretchForce ?? 1,
                     },
                 });
+
+                this.applyFingeringSettings();
+
+                // Track live modified tempo and apply user Visual Sync Offset (ms) to cursor updates
+                this.api.playerPositionChanged.on((e) => {
+                    if (e && e.modifiedTempo > 0) {
+                        this.currentModifiedTempo = e.modifiedTempo;
+                    }
+                });
+
+                if (typeof this.api._cursorUpdateTick === "function") {
+                    const origCursorUpdateTick = this.api._cursorUpdateTick.bind(this.api);
+                    this.api._cursorUpdateTick = (tick, stop, cursorSpeed, shouldScroll = false, forceUpdate = false) => {
+                        const offsetMs = this.setting.visualSyncOffsetMs || 0;
+                        if (offsetMs !== 0 && this.playing && !stop && !forceUpdate) {
+                            const bpm = this.currentModifiedTempo || 120;
+                            const offsetTicks = Math.round((offsetMs * bpm * 960) / 60000);
+                            tick = Math.max(0, tick - offsetTicks);
+                        }
+                        return origCursorUpdateTick(tick, stop, cursorSpeed, shouldScroll, forceUpdate);
+                    };
+                }
 
                 // Exposing api to window for debugging
                 window.api = this.api;
@@ -1644,15 +1697,236 @@ export default defineComponent({
             if (type === "track") {
                 this.showTrackList = !this.showTrackList;
                 this.showAudioList = false;
+                this.showDisplayMenu = false;
             } else if (type === "audio") {
                 this.showAudioList = !this.showAudioList;
                 this.showTrackList = false;
+                this.showDisplayMenu = false;
+            } else if (type === "display") {
+                this.showDisplayMenu = !this.showDisplayMenu;
+                this.showTrackList = false;
+                this.showAudioList = false;
             }
         },
 
         closeAllList() {
             this.showTrackList = false;
             this.showAudioList = false;
+            this.showDisplayMenu = false;
+        },
+
+        saveSetting() {
+            try {
+                const parsed = SettingSchema.parse(this.setting);
+                localStorage.setItem("userSetting", JSON.stringify(parsed));
+            } catch (e) {
+                console.error("Failed to save userSetting:", e);
+            }
+        },
+
+        getDisplayResourcesJson() {
+            const isDark = this.setting.scoreColor === "dark";
+            const fullContrast = this.setting.fullContrastVoices !== false;
+            if (isDark) {
+                return {
+                    tablatureFont: "bold 14px Arial",
+                    barNumberColor: "#6D6D6D",
+                    staffLineColor: "#6D6D6D",
+                    barSeparatorColor: "#6D6D6D",
+                    mainGlyphColor: fullContrast ? "#D4D4D8" : "#A4A4A4",
+                    secondaryGlyphColor: fullContrast ? "#D4D4D8" : "rgba(164, 164, 164, 0.4)",
+                    scoreInfoColor: "#A3A3A3",
+                };
+            }
+            return {
+                tablatureFont: "bold 14px Arial",
+                barNumberColor: "#6D6D6D",
+                staffLineColor: "#A5A5A5",
+                barSeparatorColor: "#222211",
+                mainGlyphColor: "#000000",
+                secondaryGlyphColor: fullContrast ? "#000000" : "rgba(0, 0, 0, 0.4)",
+                scoreInfoColor: "#000000",
+            };
+        },
+
+        applyDisplayResourcesLive() {
+            if (!this.api) {
+                return;
+            }
+            const res = this.api.settings.display.resources;
+            const Color = alphaTab.model.Color;
+            const isDark = this.setting.scoreColor === "dark";
+            const fullContrast = this.setting.fullContrastVoices !== false;
+
+            res.barNumberColor = Color.fromJson("#6D6D6D");
+            if (isDark) {
+                res.staffLineColor = Color.fromJson("#6D6D6D");
+                res.barSeparatorColor = Color.fromJson("#6D6D6D");
+                res.mainGlyphColor = Color.fromJson(fullContrast ? "#D4D4D8" : "#A4A4A4");
+                res.secondaryGlyphColor = fullContrast
+                    ? Color.fromJson("#D4D4D8")
+                    : new Color(164, 164, 164, 100);
+                res.scoreInfoColor = Color.fromJson("#A3A3A3");
+            } else {
+                res.staffLineColor = Color.fromJson("#A5A5A5");
+                res.barSeparatorColor = Color.fromJson("#222211");
+                res.mainGlyphColor = Color.fromJson("#000000");
+                res.secondaryGlyphColor = fullContrast
+                    ? Color.fromJson("#000000")
+                    : new Color(0, 0, 0, 100);
+                res.scoreInfoColor = Color.fromJson("#000000");
+            }
+        },
+
+        getAlphaTabFingeringMode() {
+            if (this.setting.fingeringMode === "effect-band") {
+                return FingeringMode.SingleNoteEffectBand;
+            }
+            return FingeringMode.ScoreDefault;
+        },
+
+        applyFingeringSettings() {
+            if (!this.api) {
+                return;
+            }
+            const mode = this.setting.fingeringMode || "score";
+            this.api.settings.notation.fingeringMode = this.getAlphaTabFingeringMode();
+            this.api.settings.notation.elements.set(NotationElement.EffectFingering, mode !== "hidden");
+        },
+
+        setScale(scale) {
+            const clamped = Math.max(ZOOM_STEPS[0], Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], scale));
+            this.setting.scale = clamped;
+            this.saveSetting();
+            if (this.api) {
+                this.api.settings.display.scale = clamped;
+                this.api.updateSettings();
+                this.api.render();
+            }
+        },
+
+        zoomIn() {
+            const current = this.setting.scale ?? 1;
+            const next = ZOOM_STEPS.find((s) => s > current + 0.001);
+            if (next !== undefined) {
+                this.setScale(next);
+            }
+        },
+
+        zoomOut() {
+            const current = this.setting.scale ?? 1;
+            for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
+                if (ZOOM_STEPS[i] < current - 0.001) {
+                    this.setScale(ZOOM_STEPS[i]);
+                    return;
+                }
+            }
+        },
+
+        resetZoom() {
+            this.setScale(1);
+        },
+
+        setScoreStyle(style) {
+            this.setting.scoreStyle = style;
+            this.saveSetting();
+
+            const isHorizontal = style === "horizontal-tab";
+            this.$emit("setFixedHeader", isHorizontal);
+            this.scrollMode = isHorizontal ? ScrollMode.Smooth : this.setting.scrollMode;
+
+            if (!this.api) {
+                return;
+            }
+
+            this.api.settings.display.layoutMode = isHorizontal ? LayoutMode.Horizontal : LayoutMode.Page;
+            this.api.settings.display.staveProfile = this.isDrum() ? StaveProfile.ScoreTab : this.getStaveProfile();
+            this.api.settings.player.scrollMode = this.scrollMode;
+
+            if (this.api.score && !this.isDrum()) {
+                this.overrideHiddenStaves(this.api.score);
+            }
+
+            this.api.updateSettings();
+            this.api.render();
+        },
+
+        toggleFullContrastVoices() {
+            this.setting.fullContrastVoices = !(this.setting.fullContrastVoices !== false);
+            this.saveSetting();
+            if (this.api) {
+                this.applyDisplayResourcesLive();
+                this.api.updateSettings();
+                this.api.render();
+            }
+        },
+
+        setBarsPerRow(bars) {
+            this.setting.barsPerRow = bars;
+            this.saveSetting();
+            if (this.api) {
+                this.api.settings.display.barsPerRow = bars;
+                this.api.updateSettings();
+                this.api.render();
+            }
+        },
+
+        setStretchForce(force) {
+            this.setting.stretchForce = force;
+            this.saveSetting();
+            if (this.api) {
+                this.api.settings.display.stretchForce = force;
+                this.api.updateSettings();
+                this.api.render();
+            }
+        },
+
+        setFingeringMode(mode) {
+            this.setting.fingeringMode = mode;
+            this.saveSetting();
+            if (this.api) {
+                this.applyFingeringSettings();
+                this.api.updateSettings();
+                this.api.render();
+            }
+        },
+
+        setScoreColor(color) {
+            this.setting.scoreColor = color;
+            this.saveSetting();
+            if (this.api) {
+                this.applyDisplayResourcesLive();
+                if (this.api.score) {
+                    this.applyColors(this.api.score);
+                }
+                this.api.updateSettings();
+                this.api.render();
+            }
+        },
+
+        setCursorMode(mode) {
+            const isSmooth = mode === "smooth";
+            this.setting.cursor = isSmooth ? "animated" : "instant";
+            this.saveSetting();
+            if (this.api) {
+                this.api.settings.player.enableAnimatedBeatCursor = isSmooth;
+                // Workaround for AlphaTab 1.8.4 bug where _cursorHandlerMode is never updated
+                this.api._defaultCursorHandler = undefined;
+                this.api.updateSettings();
+                const cursor = document.querySelector(".at-cursor-beat");
+                if (cursor) {
+                    cursor.classList.remove("invisible");
+                    if (!isSmooth) {
+                        cursor.style.transition = "none";
+                    }
+                }
+            }
+        },
+
+        setVisualSyncOffset(ms) {
+            const val = Math.max(-150, Math.min(150, parseInt(ms, 10) || 0));
+            this.setting.visualSyncOffsetMs = val;
+            this.saveSetting();
         },
 
         toggleSolo(trackID) {
@@ -1806,7 +2080,7 @@ export default defineComponent({
 </script>
 
 <template>
-    <div class="main" :class='{ "light": this.setting.scoreColor === "light" }'>
+    <div class="main" :class='{ "light": this.setting.scoreColor === "light", "cursor-snap": !animatedCursor }'>
         <h1>{{ tab.title }}</h1>
         <h2>{{ tab.artist }}</h2>
         <div class="key-signature badge bg-secondary" v-if="keySignature && setting.showKeySignature">
@@ -1864,6 +2138,25 @@ export default defineComponent({
                     Speed: <input type="number" class="form-control" min="0" max="1000" step="1" v-model="speed" /> (%)
                 </div>
 
+                <div class="zoom-control" title="Zoom (- / =)">
+                    <button class="btn btn-secondary zoom-btn" @click="zoomOut" :disabled="!canZoomOut" aria-label="Zoom out">
+                        <font-awesome-icon :icon='["fas", "minus"]' />
+                    </button>
+                    <button class="btn btn-secondary zoom-value" @click="resetZoom" title="Reset zoom to 100%">
+                        {{ zoomPercent }}%
+                    </button>
+                    <button class="btn btn-secondary zoom-btn" @click="zoomIn" :disabled="!canZoomIn" aria-label="Zoom in">
+                        <font-awesome-icon :icon='["fas", "plus"]' />
+                    </button>
+                </div>
+
+                <div class="display-selector selector" ref="displaySelector">
+                    <div class="button" :class="{ active: showDisplayMenu }" @click='showList("display")'>
+                        <font-awesome-icon :icon='["fas", "sliders"]' class="me-1" />
+                        Display
+                    </div>
+                </div>
+
                 <div class="btn-edit" v-if="isLoggedIn">
                     <button class="btn btn-secondary" @click="edit()">
                         Edit
@@ -1919,6 +2212,117 @@ export default defineComponent({
 
                 <div class="ms-4 me-4 mt-3 mb-3" v-if="isLoggedIn">
                     <router-link :to="`/tab/${tab.id}/edit/audio`">Add Youtube or Audio File...</router-link>
+                </div>
+            </div>
+
+            <div class="display-menu list" v-if="showDisplayMenu" ref="displayMenu">
+                <div class="p-2 d-flex align-items-center justify-content-between list-header">
+                    <span class="ms-2 fw-bold">Display &amp; Sync</span>
+                    <font-awesome-icon :icon='["fas", "xmark"]' class="me-2 close" @click="showDisplayMenu = false" />
+                </div>
+
+                <div class="display-section">
+                    <div class="display-label">Stave Mode</div>
+                    <div class="display-btn-group">
+                        <button class="display-chip" :class='{ active: setting.scoreStyle === "score-tab" }' @click='setScoreStyle("score-tab")'>Score + Tab</button>
+                        <button class="display-chip" :class='{ active: setting.scoreStyle === "score" }' @click='setScoreStyle("score")'>Score</button>
+                        <button class="display-chip" :class='{ active: setting.scoreStyle === "tab" }' @click='setScoreStyle("tab")'>Tab</button>
+                        <button class="display-chip" :class='{ active: setting.scoreStyle === "horizontal-tab" }' @click='setScoreStyle("horizontal-tab")'>Horizontal</button>
+                    </div>
+                </div>
+
+                <div class="display-section display-row">
+                    <div>
+                        <div class="display-label mb-0">Full-contrast voices</div>
+                        <div class="display-hint">Crisp bass &amp; inner voices</div>
+                    </div>
+                    <button
+                        class="display-chip"
+                        :class="{ active: setting.fullContrastVoices !== false }"
+                        @click="toggleFullContrastVoices"
+                    >
+                        {{ setting.fullContrastVoices !== false ? "On" : "Off" }}
+                    </button>
+                </div>
+
+                <div class="display-section">
+                    <div class="display-label">Bars per row</div>
+                    <div class="display-btn-group">
+                        <button
+                            v-for="b in [-1, 3, 4, 5, 6]"
+                            :key="b"
+                            class="display-chip"
+                            :class="{ active: (setting.barsPerRow ?? -1) === b }"
+                            @click="setBarsPerRow(b)"
+                        >
+                            {{ b === -1 ? "Auto" : b }}
+                        </button>
+                    </div>
+                </div>
+
+                <div class="display-section">
+                    <div class="display-label">Spacing</div>
+                    <div class="display-btn-group">
+                        <button class="display-chip" :class="{ active: (setting.stretchForce ?? 1) === 0.75 }" @click="setStretchForce(0.75)">Compact</button>
+                        <button class="display-chip" :class="{ active: (setting.stretchForce ?? 1) === 1 }" @click="setStretchForce(1)">Normal</button>
+                        <button class="display-chip" :class="{ active: (setting.stretchForce ?? 1) === 1.25 }" @click="setStretchForce(1.25)">Relaxed</button>
+                    </div>
+                </div>
+
+                <div class="display-section">
+                    <div class="display-label">Fingerings</div>
+                    <div class="display-btn-group">
+                        <button class="display-chip" :class='{ active: (setting.fingeringMode || "score") === "score" }' @click='setFingeringMode("score")'>On Score</button>
+                        <button class="display-chip" :class='{ active: setting.fingeringMode === "effect-band" }' @click='setFingeringMode("effect-band")'>Effect Band</button>
+                        <button class="display-chip" :class='{ active: setting.fingeringMode === "hidden" }' @click='setFingeringMode("hidden")'>Hidden</button>
+                    </div>
+                </div>
+
+                <div class="display-section display-row">
+                    <div class="display-label mb-0">Score Theme</div>
+                    <div class="display-btn-group">
+                        <button class="display-chip" :class='{ active: setting.scoreColor === "light" }' @click='setScoreColor("light")'>Light</button>
+                        <button class="display-chip" :class='{ active: setting.scoreColor === "dark" }' @click='setScoreColor("dark")'>Dark</button>
+                    </div>
+                </div>
+
+                <div class="display-section display-row">
+                    <div class="display-label mb-0">Cursor Mode</div>
+                    <div class="display-btn-group">
+                        <button class="display-chip" :class="{ active: !animatedCursor }" @click='setCursorMode("snap")'>Snap</button>
+                        <button class="display-chip" :class="{ active: animatedCursor }" @click='setCursorMode("smooth")'>Smooth</button>
+                    </div>
+                </div>
+
+                <div class="display-section">
+                    <div class="d-flex align-items-center justify-content-between mb-1">
+                        <span class="display-label mb-0">Visual Sync Offset</span>
+                        <span class="sync-offset-val">
+                            {{ (setting.visualSyncOffsetMs || 0) > 0 ? "+" : "" }}{{ setting.visualSyncOffsetMs || 0 }} ms
+                            <button
+                                v-if="(setting.visualSyncOffsetMs || 0) !== 0"
+                                class="reset-offset-btn"
+                                @click="setVisualSyncOffset(0)"
+                                title="Reset offset to 0 ms"
+                            >
+                                Reset
+                            </button>
+                        </span>
+                    </div>
+                    <input
+                        type="range"
+                        class="form-range sync-slider"
+                        min="-150"
+                        max="150"
+                        step="5"
+                        :value="setting.visualSyncOffsetMs || 0"
+                        @input="setVisualSyncOffset($event.target.value)"
+                    />
+                    <div class="d-flex justify-content-between display-hint">
+                        <span>-150ms (earlier)</span>
+                        <span>0</span>
+                        <span>+150ms (later)</span>
+                    </div>
                 </div>
             </div>
 
@@ -1992,23 +2396,46 @@ $youtube-height: 200px;
         }
     }
 
-    // Allow horizontal scroll
+    // Allow horizontal scroll on narrow / half-screen viewports so controls never clip
     .scroll {
-        padding: 8px 15px;
+        padding: 8px 12px;
         display: flex;
         align-items: center;
         flex-grow: 4;
-        column-gap: 10px;
+        column-gap: 8px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: thin;
+
+        > * {
+            flex-shrink: 0;
+        }
 
         .btn-edit {
-            flex-grow: 1;
+            margin-left: auto;
             text-align: right;
         }
 
         .button,
         .btn {
-            height: 44px;
+            height: 40px;
             white-space: nowrap;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            padding: 0 11px;
+            font-size: 0.9rem;
+        }
+
+        .track-selector .button {
+            max-width: 180px;
+
+            span {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
         }
 
         .btn-secondary {
@@ -2169,10 +2596,174 @@ $padding: 20px;
     display: flex;
     align-items: center;
     gap: 4px;
+    font-size: 0.9rem;
+    white-space: nowrap;
 
     input {
-        min-width: 90px;
+        width: 68px;
+        min-width: 62px;
+        height: 40px;
+        padding: 0.25rem 0.45rem;
         border: 0;
+    }
+}
+
+.zoom-control {
+    display: inline-flex;
+    align-items: center;
+
+    .zoom-btn {
+        border-radius: 0;
+        padding: 0 9px !important;
+
+        &:first-child {
+            border-top-left-radius: 0.375rem;
+            border-bottom-left-radius: 0.375rem;
+        }
+
+        &:last-child {
+            border-top-right-radius: 0.375rem;
+            border-bottom-right-radius: 0.375rem;
+        }
+    }
+
+    .zoom-value {
+        border-radius: 0;
+        min-width: 54px;
+        padding: 0 6px !important;
+        border-left: 1px solid rgba(255, 255, 255, 0.15);
+        border-right: 1px solid rgba(255, 255, 255, 0.15);
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+.display-selector {
+    position: relative;
+
+    .button.active {
+        background-color: lighten($color, 12%);
+    }
+}
+
+.display-menu {
+    left: auto;
+    right: 15px;
+    min-width: 320px;
+    max-width: min(360px, calc(100vw - 30px));
+    overflow-x: hidden;
+    overflow-y: auto;
+    color: #e6e6e6;
+
+    .display-section {
+        padding: 10px 14px;
+        border-bottom: 1px solid darken($color, 5%);
+
+        &:last-child {
+            border-bottom: none;
+        }
+    }
+
+    .display-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .display-label {
+        font-size: 0.85rem;
+        font-weight: 600;
+        margin-bottom: 6px;
+        color: #f0f0f0;
+    }
+
+    .display-hint {
+        font-size: 0.72rem;
+        color: #9ca3af;
+    }
+
+    .display-btn-group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .display-chip {
+        background-color: lighten($color, 8%);
+        color: #e6e6e6;
+        border: 1px solid lighten($color, 16%);
+        border-radius: 4px;
+        padding: 4px 10px;
+        font-size: 0.82rem;
+        cursor: pointer;
+        transition: background-color 0.15s, border-color 0.15s;
+
+        &:hover {
+            background-color: lighten($color, 14%);
+        }
+
+        &.active {
+            background-color: $primary;
+            border-color: lighten($primary, 10%);
+            color: #fff;
+            font-weight: 600;
+        }
+    }
+
+    .sync-offset-val {
+        font-size: 0.82rem;
+        font-variant-numeric: tabular-nums;
+        color: #e6e6e6;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .reset-offset-btn {
+        background: transparent;
+        border: 1px solid lighten($color, 20%);
+        color: #cbd5e1;
+        border-radius: 3px;
+        font-size: 0.72rem;
+        padding: 1px 6px;
+        cursor: pointer;
+
+        &:hover {
+            background-color: lighten($color, 12%);
+            color: #fff;
+        }
+    }
+
+    .sync-slider {
+        margin: 4px 0 2px;
+    }
+}
+
+@media (max-width: 1024px) {
+    .toolbar .scroll {
+        padding: 6px 10px;
+        column-gap: 6px;
+
+        .button,
+        .btn {
+            height: 36px;
+            padding: 0 8px;
+            font-size: 0.84rem;
+        }
+
+        .track-selector .button {
+            max-width: 135px;
+        }
+
+        .select-percentage {
+            font-size: 0.84rem;
+
+            input {
+                width: 58px;
+                min-width: 54px;
+                height: 36px;
+            }
+        }
     }
 }
 

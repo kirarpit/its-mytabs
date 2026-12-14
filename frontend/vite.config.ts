@@ -1,19 +1,16 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { alphaTab } from "@coderline/alphatab-vite";
 import viteCompression from "vite-plugin-compression";
 import { visualizer } from "rollup-plugin-visualizer";
 
-// @ts-ignore
-import * as jsonc from "jsr:@std/jsonc";
-
 const viteCompressionFilter = /\.(js|mjs|json|css|html|svg)$/i;
 
-// @ts-ignore
-const denoJSONC = jsonc.parse(await Deno.readTextFile("../deno.jsonc"));
-
-// Parse deno.jsonc
-const appVersion: string = denoJSONC.version;
+// Parse version from ../deno.jsonc (compatible with both Node and Deno)
+const denoJSONCText = readFileSync("../deno.jsonc", "utf8");
+const versionMatch = denoJSONCText.match(/"version"\s*:\s*"([^"]+)"/);
+const appVersion: string = versionMatch ? versionMatch[1] : "0.0.0";
 
 // https://vite.dev/config/
 export default defineConfig({

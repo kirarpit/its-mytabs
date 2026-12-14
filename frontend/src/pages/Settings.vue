@@ -160,15 +160,18 @@ export default defineComponent({
         <div class="mb-3">
             <label for="scale" class="form-label">Tab/Score Display Scale</label>
             <select id="scale" class="form-select" v-model.number="setting.scale">
+                <option :value="0.5">50%</option>
+                <option :value="0.6">60%</option>
+                <option :value="0.7">70%</option>
+                <option :value="0.75">75%</option>
                 <option :value="0.8">80%</option>
+                <option :value="0.9">90%</option>
                 <option :value="1">100%</option>
                 <option :value="1.1">110%</option>
                 <option :value="1.2">120%</option>
                 <option :value="1.3">130%</option>
                 <option :value="1.4">140%</option>
                 <option :value="1.5">150%</option>
-                <option :value="2">200%</option>
-                <option :value="3">300%</option>
             </select>
         </div>
 

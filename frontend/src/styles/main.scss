@@ -8,6 +8,11 @@
     margin-left: 1px;
 }
 
+// Enforce zero CSS transition lag in Snap cursor mode
+.cursor-snap .at-cursor-beat {
+    transition: none !important;
+}
+
 // Current Bar color
 .at-cursor-bar {
     &.enable {
