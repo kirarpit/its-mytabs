@@ -1302,7 +1302,7 @@ export default defineComponent({
             if (!score) {
                 return;
             }
-            const { BeatStyle, BeatSubElement, Color } = alphaTab.model;
+            const { BeatStyle, BeatSubElement, Color, HarmonicType } = alphaTab.model;
             const transparent = new Color(0, 0, 0, 0);
             for (const track of score.tracks || []) {
                 for (const staff of track.staves || []) {
@@ -1310,21 +1310,38 @@ export default defineComponent({
                         const activeVoices = (bar.voices || []).filter((v) => !v.isEmpty);
                         if (activeVoices.length <= 1) continue;
                         for (const voice of activeVoices) {
-                            if (voice.index === 0) continue;
                             for (const beat of voice.beats || []) {
                                 if (!beat.isRest || beat.isEmpty) continue;
-                                // Check if an earlier voice has a beat active at this playback position
-                                const covered = activeVoices.some((other) => {
-                                    if (other.index >= voice.index) return false;
-                                    return (other.beats || []).some((ob) => {
-                                        if (ob.isEmpty) return false;
-                                        return (
-                                            ob.playbackStart <= beat.playbackStart &&
-                                            ob.playbackStart + ob.playbackDuration > beat.playbackStart
-                                        );
+                                let shouldHide = false;
+                                if (voice.index > 0) {
+                                    // Hide redundant secondary-voice spacer rests when an earlier voice covers this beat
+                                    shouldHide = activeVoices.some((other) => {
+                                        if (other.index >= voice.index) return false;
+                                        return (other.beats || []).some((ob) => {
+                                            if (ob.isEmpty) return false;
+                                            return (
+                                                ob.playbackStart <= beat.playbackStart &&
+                                                ob.playbackStart + ob.playbackDuration > beat.playbackStart
+                                            );
+                                        });
                                     });
-                                });
-                                if (covered) {
+                                } else if (beat.dots === 0) {
+                                    // alphaTab anchors voice-0 rests rigidly at the middle staff line without
+                                    // checking lower voices. Hide a voice-0 spacer rest if a lower voice starts
+                                    // a sounding note right inside the staff (or a harmonic) at the same beat.
+                                    shouldHide = activeVoices.some((other) => {
+                                        if (other.index === 0) return false;
+                                        return (other.beats || []).some((ob) => {
+                                            if (ob.isEmpty || ob.isRest || ob.playbackStart !== beat.playbackStart) {
+                                                return false;
+                                            }
+                                            return (ob.notes || []).some(
+                                                (n) => n.harmonicType !== HarmonicType.None || n.realValue >= 55,
+                                            );
+                                        });
+                                    });
+                                }
+                                if (shouldHide) {
                                     if (!beat.style) {
                                         beat.style = new BeatStyle();
                                     }
