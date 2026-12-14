@@ -1111,6 +1111,7 @@ export default defineComponent({
                     console.log("Score loaded");
 
                     this.cleanDefaultDynamics(score);
+                    this.cleanPolyphonicRests(score);
                     this.applyColors(score);
 
                     // Track
@@ -1286,6 +1287,53 @@ export default defineComponent({
             }
             if (sawAnyBeat) {
                 score.stylesheet.hideDynamics = true;
+            }
+        },
+
+        /**
+         * In polyphonic guitar scores, alphaTab's multi-voice collision solver pushes
+         * secondary-voice spacer rests (e.g. beat-1 quarter rests in Voice 2) high above
+         * the melody staff where they collide with string numbers and barré brackets.
+         * Hide redundant secondary-voice rests when another voice already occupies that
+         * beat (standard classical guitar engraving practice), while keeping all real
+         * melody/silence rests visible.
+         */
+        cleanPolyphonicRests(score) {
+            if (!score) {
+                return;
+            }
+            const { BeatStyle, BeatSubElement, Color } = alphaTab.model;
+            const transparent = new Color(0, 0, 0, 0);
+            for (const track of score.tracks || []) {
+                for (const staff of track.staves || []) {
+                    for (const bar of staff.bars || []) {
+                        const activeVoices = (bar.voices || []).filter((v) => !v.isEmpty);
+                        if (activeVoices.length <= 1) continue;
+                        for (const voice of activeVoices) {
+                            if (voice.index === 0) continue;
+                            for (const beat of voice.beats || []) {
+                                if (!beat.isRest || beat.isEmpty) continue;
+                                // Check if an earlier voice has a beat active at this playback position
+                                const covered = activeVoices.some((other) => {
+                                    if (other.index >= voice.index) return false;
+                                    return (other.beats || []).some((ob) => {
+                                        if (ob.isEmpty) return false;
+                                        return (
+                                            ob.playbackStart <= beat.playbackStart &&
+                                            ob.playbackStart + ob.playbackDuration > beat.playbackStart
+                                        );
+                                    });
+                                });
+                                if (covered) {
+                                    if (!beat.style) {
+                                        beat.style = new BeatStyle();
+                                    }
+                                    beat.style.colors.set(BeatSubElement.StandardNotationRests, transparent);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
 
