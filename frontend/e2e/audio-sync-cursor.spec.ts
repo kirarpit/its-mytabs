@@ -1,0 +1,156 @@
+import { expect, test } from "./fixtures.ts";
+import { openTab, waitForDemoTab } from "./helpers.ts";
+
+test.describe("synth audio continuity, A/V cursor sync, and flicker-free smooth cursor", () => {
+    test("synth playback advances continuously without buffer deadlock or half-frame silence chopping", async ({ page, request }) => {
+        await waitForDemoTab(request);
+
+        await page.addInitScript(() => {
+            (window as unknown as Record<string, unknown>).__audioCheck = { frames: [] };
+            const origCreateSP = AudioContext.prototype.createScriptProcessor;
+            if (!origCreateSP) return;
+            AudioContext.prototype.createScriptProcessor = function (...args) {
+                const node = origCreateSP.apply(this, args);
+                const origDesc = Object.getOwnPropertyDescriptor(ScriptProcessorNode.prototype, "onaudioprocess");
+                if (!origDesc?.set) return node;
+                Object.defineProperty(node, "onaudioprocess", {
+                    set(fn) {
+                        origDesc.set!.call(this, function (e: AudioProcessingEvent) {
+                            const out = (window as unknown as { api?: { player?: { output?: { _circularBuffer?: { count: number } } } } }).api?.player?.output;
+                            const circBefore = out?._circularBuffer?.count ?? -1;
+                            fn.call(this, e);
+                            const L = e.outputBuffer.getChannelData(0);
+                            const half = L.length >> 1;
+                            let e1 = 0;
+                            let e2 = 0;
+                            for (let i = 0; i < half; i++) e1 += L[i] * L[i];
+                            for (let i = half; i < L.length; i++) e2 += L[i] * L[i];
+                            const store = (window as unknown as { __audioCheck: { frames: Array<{ circBefore: number; e1: number; e2: number }> } }).__audioCheck;
+                            if (store.frames.length < 30) {
+                                store.frames.push({
+                                    circBefore,
+                                    e1: Math.sqrt(e1 / half),
+                                    e2: Math.sqrt(e2 / half),
+                                });
+                            }
+                        });
+                    },
+                    get() {
+                        return origDesc.get!.call(this);
+                    },
+                });
+                return node;
+            };
+        });
+
+        await openTab(page, "synth");
+        await page.getByRole("button", { name: "Play" }).click();
+        await page.waitForTimeout(1800);
+
+        const state = await page.evaluate(() => ({
+            playerState: window.api.playerState,
+            tick: window.api.tickPosition,
+            time: window.api.timePosition,
+            frames: (window as unknown as { __audioCheck: { frames: Array<{ circBefore: number; e1: number; e2: number }> } }).__audioCheck.frames,
+        }));
+
+        await page.getByRole("button", { name: "Pause" }).click();
+
+        expect(state.playerState).toBe(1);
+        expect(state.tick).toBeGreaterThan(500);
+        expect(state.time).toBeGreaterThan(800);
+
+        // If ScriptProcessor fallback was used (non-HTTPS), ensure every audible callback
+        // had full 8192 stereo samples (never 46ms sound / 46ms silence chopping).
+        const audible = state.frames.filter((f) => f.e1 > 0.005);
+        for (const f of audible) {
+            expect(f.circBefore).toBeGreaterThanOrEqual(8192);
+            expect(f.e2).toBeGreaterThan(0.001);
+        }
+    });
+
+    test("smooth cursor moves monotonically without beat-boundary flicker or backward jumps", async ({ page, request }) => {
+        await waitForDemoTab(request);
+        await openTab(page, "synth");
+
+        // Enable Smooth cursor mode via Display popover
+        await page.click(".display-selector .button");
+        await page.locator(".display-menu button", { hasText: "Smooth" }).click();
+        await page.click(".display-menu .popover-close");
+
+        // Sample rendered cursor rect on every rAF frame across multiple beat boundaries
+        await page.evaluate(() => {
+            const w = window as unknown as Record<string, unknown>;
+            const cursor = document.querySelector(".at-cursor-beat") as HTMLElement;
+            const samples: Array<{ x: number; y: number; t: number }> = [];
+            w.__cursorSamples = samples;
+            w.__cursorPoll = true;
+            const poll = () => {
+                if (window.api?.playerState === 1 && cursor) {
+                    const r = cursor.getBoundingClientRect();
+                    samples.push({ x: r.left, y: r.top, t: performance.now() });
+                }
+                if (w.__cursorPoll) requestAnimationFrame(poll);
+            };
+            requestAnimationFrame(poll);
+        });
+
+        await page.getByRole("button", { name: "Play" }).click();
+        await page.waitForTimeout(2600);
+        await page.getByRole("button", { name: "Pause" }).click();
+
+        const samples = await page.evaluate(() => {
+            const w = window as unknown as { __cursorPoll: boolean; __cursorSamples: Array<{ x: number; y: number; t: number }> };
+            w.__cursorPoll = false;
+            return w.__cursorSamples;
+        });
+
+        expect(samples.length).toBeGreaterThan(40);
+
+        let backwardJumps = 0;
+        let intraLineSpikes = 0;
+        let movedFrames = 0;
+
+        for (let i = 1; i < samples.length; i++) {
+            const prev = samples[i - 1];
+            const cur = samples[i];
+            // Ignore system line-wraps (different vertical staff row)
+            if (Math.abs(cur.y - prev.y) > 10) continue;
+            const dx = cur.x - prev.x;
+            if (dx > 0.1) movedFrames++;
+            if (dx < -0.5) backwardJumps++;
+            if (dx > 25) intraLineSpikes++;
+        }
+
+        expect(movedFrames).toBeGreaterThan(20);
+        expect(backwardJumps).toBe(0);
+        expect(intraLineSpikes).toBe(0);
+    });
+
+    test("speed stepper, presets popover, and 720px transport dock work without overflow", async ({ page, request }) => {
+        await waitForDemoTab(request);
+        await openTab(page, "synth");
+
+        // Stepper -5%
+        await page.locator('button[aria-label="Decrease speed 5%"]').click();
+        await expect.poll(() => page.evaluate(() => window.api.playbackSpeed)).toBeCloseTo(0.95);
+
+        // Presets popover must be inside viewport and clickable
+        await page.locator(".speed-control .speed-value").click();
+        await expect(page.locator(".speed-menu")).toBeVisible();
+        await page.locator(".speed-preset-chip", { hasText: "75%" }).click();
+        await expect.poll(() => page.evaluate(() => window.api.playbackSpeed)).toBeCloseTo(0.75);
+
+        await page.locator(".speed-menu .reset-offset-btn").click();
+        await expect.poll(() => page.evaluate(() => window.api.playbackSpeed)).toBeCloseTo(1.0);
+
+        // 720px viewport must not clip or horizontally overflow the transport dock
+        await page.setViewportSize({ width: 720, height: 800 });
+        await page.waitForTimeout(150);
+        const dock = await page.evaluate(() => {
+            const el = document.querySelector(".dock-inner")!;
+            return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+        });
+        expect(dock.scrollWidth).toBeLessThanOrEqual(dock.clientWidth);
+    });
+});
