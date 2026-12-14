@@ -1,20 +1,20 @@
 <svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
     <defs>
-        <linearGradient id="bg" x1="256" y1="8" x2="256" y2="504" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#2c2e37" />
-            <stop offset="45%" stop-color="#191b21" />
+        <linearGradient id="bg" x1="256" y1="6" x2="256" y2="506" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#272a33" />
+            <stop offset="50%" stop-color="#171920" />
             <stop offset="100%" stop-color="#0d0e13" />
         </linearGradient>
         <linearGradient id="rim" x1="256" y1="4" x2="256" y2="508" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28" />
-            <stop offset="50%" stop-color="#ffffff" stop-opacity="0.06" />
-            <stop offset="100%" stop-color="#000000" stop-opacity="0.4" />
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.26" />
+            <stop offset="55%" stop-color="#ffffff" stop-opacity="0.08" />
+            <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04" />
         </linearGradient>
-        <linearGradient id="noteGrad" x1="250" y1="120" x2="290" y2="355" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#ffffff" />
-            <stop offset="100%" stop-color="#d4d7de" />
+        <linearGradient id="noteGrad" x1="256" y1="138" x2="256" y2="374" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#f8fafc" />
+            <stop offset="100%" stop-color="#cbd5e1" />
         </linearGradient>
-        <filter id="greenGlow" x="-40%" y="-20%" width="180%" height="140%">
+        <filter id="greenGlow" x="-50%" y="-20%" width="200%" height="140%">
             <feGaussianBlur stdDeviation="5" result="blur" />
             <feMerge>
                 <feMergeNode in="blur" />
@@ -26,23 +26,24 @@
     <!-- Studio anodized squircle tile -->
     <rect x="4" y="4" width="504" height="504" rx="112" fill="url(#bg)" stroke="url(#rim)" stroke-width="3" />
 
-    <!-- Five subtle horizontal staff lines -->
-    <g stroke="#ffffff" stroke-opacity="0.16" stroke-width="2.5">
-        <line x1="104" y1="248" x2="408" y2="248" />
-        <line x1="104" y1="268" x2="408" y2="268" />
-        <line x1="104" y1="288" x2="408" y2="288" />
-        <line x1="104" y1="308" x2="408" y2="308" />
-        <line x1="104" y1="328" x2="408" y2="328" />
+    <!-- Five crisp horizontal staff lines -->
+    <g stroke="#ffffff" stroke-opacity="0.24" stroke-width="3">
+        <line x1="98" y1="178" x2="414" y2="178" />
+        <line x1="98" y1="217" x2="414" y2="217" />
+        <line x1="98" y1="256" x2="414" y2="256" />
+        <line x1="98" y1="295" x2="414" y2="295" />
+        <line x1="98" y1="334" x2="414" y2="334" />
     </g>
 
-    <!-- Luminous emerald playback cursor -->
-    <rect x="193" y="246" width="6" height="142" rx="3" fill="#22c55e" filter="url(#greenGlow)" />
-    <rect x="194.5" y="246" width="3" height="142" rx="1.5" fill="#86efac" />
-
-    <!-- Precision eighth note -->
+    <!-- Beamed double eighth notes -->
     <g fill="url(#noteGrad)">
-        <ellipse cx="228" cy="316" rx="32" ry="23" transform="rotate(-24 228 316)" />
-        <rect x="249" y="122" width="11" height="190" rx="2" />
-        <path d="M255 122 C264 152, 318 166, 320 212 C321 236, 311 255, 300 268 C306 250, 308 232, 302 214 C295 193, 274 182, 258 175 Z" />
+        <path d="M214 168 L348 138 L348 184 L228 210 L228 334 L214 334 Z" />
+        <rect x="334" y="142" width="14" height="172" rx="2" />
+        <ellipse cx="192" cy="340" rx="37" ry="27" transform="rotate(-24 192 340)" />
+        <ellipse cx="312" cy="316" rx="37" ry="27" transform="rotate(-24 312 316)" />
     </g>
+
+    <!-- Luminous emerald playback cursor dead-center through first notehead -->
+    <rect x="188" y="102" width="8" height="308" rx="4" fill="#22c55e" filter="url(#greenGlow)" />
+    <rect x="190" y="102" width="4" height="308" rx="2" fill="#86efac" />
 </svg>
