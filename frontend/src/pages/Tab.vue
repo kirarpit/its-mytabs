@@ -1336,7 +1336,7 @@ export default defineComponent({
                                                 return false;
                                             }
                                             return (ob.notes || []).some(
-                                                (n) => n.harmonicType !== HarmonicType.None || n.realValue >= 55,
+                                                (n) => n.harmonicType !== HarmonicType.None || n.realValue >= 52,
                                             );
                                         });
                                     });
