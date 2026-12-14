@@ -69,6 +69,7 @@ export default defineComponent({
             cursorSyncRaf: null,
             lastSynthPos: null,
             lastRenderedTick: null,
+            playStartTick: 0,
             origCursorUpdateTick: null,
             tab: {},
             playing: false,
@@ -1114,6 +1115,15 @@ export default defineComponent({
 
                 this.api.postRenderFinished.on(() => {
                     this.applyDoublePageLayout();
+                });
+
+                // Guard against alphaTab 1.8.4 bug where a plain click leaves _selectionStart
+                // defined with _selectionEnd undefined, causing _onPostRenderFinished to throw
+                // on subsequent re-renders (e.g. toggling Dark/Light theme in 2-Page mode).
+                this.api.renderFinished.on(() => {
+                    if (this.api && this.api._selectionStart && !this.api._selectionEnd) {
+                        this.api._selectionStart = undefined;
+                    }
                 });
 
                 if (typeof this.api._cursorUpdateTick === "function") {
@@ -2652,6 +2662,7 @@ export default defineComponent({
             this.stopCursorSyncLoop();
             this.lastSynthPos = null;
             this.lastRenderedTick = null;
+            this.playStartTick = this.api?.tickPosition ?? 0;
 
             const step = () => {
                 if (!this.playing || !this.api) {
@@ -2673,6 +2684,11 @@ export default defineComponent({
                     const deltaTicks = Math.round((deltaMs * bpm * 960) / 60000);
                     const minTick = Math.min(0, pos.tick);
                     let correctedTick = Math.max(minTick, pos.tick + deltaTicks);
+
+                    // Never step backward behind the seeked play-start position on initial buffer fill
+                    if (this.lastRenderedTick === null && pos.tick >= this.playStartTick && correctedTick < this.playStartTick) {
+                        correctedTick = this.playStartTick;
+                    }
 
                     // Dampen tiny (±5ms) worker postMessage arrival jitter so Smooth cursor never steps backward
                     if (
