@@ -79,6 +79,9 @@ export default defineComponent({
             enableBackingTrack: true,
             isLooping: false,
             speed: 100,
+            masterVolume: 100,
+            isMuted: false,
+            lastNonZeroVolume: 100,
             ready: false,
             selectedTrack: 0,
             soloTrackID: -1,
@@ -133,6 +136,9 @@ export default defineComponent({
                     } else if (e.key === "=" || e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd") {
                         e.preventDefault();
                         this.zoomIn();
+                    } else if (e.code === "KeyM") {
+                        e.preventDefault();
+                        this.toggleMute();
                     }
                 }
             },
@@ -182,6 +188,30 @@ export default defineComponent({
                 return "Muted";
             }
             return "Audio";
+        },
+
+        effectiveMasterVolume() {
+            if (this.currentAudio === "none" || this.isMuted || this.masterVolume <= 0) {
+                return 0;
+            }
+            return Math.max(0, Math.min(1, this.masterVolume / 100));
+        },
+
+        displayedVolume() {
+            if (this.currentAudio === "none" || this.isMuted) {
+                return 0;
+            }
+            return this.masterVolume;
+        },
+
+        volumeIcon() {
+            if (this.currentAudio === "none" || this.isMuted || this.masterVolume === 0) {
+                return "volume-xmark";
+            }
+            if (this.masterVolume < 50) {
+                return "volume-low";
+            }
+            return "volume-high";
         },
     },
 
@@ -380,7 +410,7 @@ export default defineComponent({
                 this.savedPlaybackRange = { startTick: range.startTick, endTick: range.endTick };
             }
 
-            this.api.player.masterVolume = 1;
+            this.applyMasterVolume();
 
             if (this.currentAudio === "synth") {
                 await this.initSynth();
@@ -409,6 +439,7 @@ export default defineComponent({
                 return;
             }
 
+            this.applyMasterVolume();
             this.setConfig("audio", this.currentAudio);
         },
     },
@@ -418,6 +449,7 @@ export default defineComponent({
         this.isLoggedIn = await isLoggedIn();
         this.setting = getSetting();
         this.toolbarHidden = this.setting.toolbarAutoHide;
+        this.loadSavedVolume();
         this.tabID = this.$route.params.id;
         const urlParams = new URLSearchParams(window.location.search);
 
@@ -1034,6 +1066,7 @@ export default defineComponent({
                 // this right after a source switch (while the range is saved),
                 // and on a later tick once the re-initialized player settles.
                 this.api.playerReady.on(() => {
+                    this.applyMasterVolume();
                     this.restorePlaybackRange();
                     if (this.savedPlaybackRange) {
                         setTimeout(() => this.seekToHighlightedRangeStart(), 0);
@@ -1493,6 +1526,7 @@ export default defineComponent({
             audioPlayer.src = path;
             audioPlayer.load();
             audioPlayer.playbackRate = this.api.playbackSpeed;
+            audioPlayer.volume = this.effectiveMasterVolume;
 
             // Switching in an external audio element resets it to position 0,
             // which drags the cursor to the first bar. If a playback range is
@@ -1833,6 +1867,81 @@ export default defineComponent({
         stepSpeed(delta) {
             const cur = Number(this.speed) || 100;
             this.setSpeed(cur + delta);
+        },
+
+        loadSavedVolume() {
+            try {
+                const savedVol = localStorage.getItem("masterVolume");
+                if (savedVol !== null) {
+                    const parsed = Math.max(0, Math.min(100, Math.round(Number(savedVol))));
+                    if (!Number.isNaN(parsed)) {
+                        this.masterVolume = parsed;
+                        if (parsed > 0) {
+                            this.lastNonZeroVolume = parsed;
+                        }
+                    }
+                }
+                const savedMuted = localStorage.getItem("masterMuted");
+                this.isMuted = savedMuted === "1" || this.masterVolume === 0;
+            } catch (e) {
+                console.error("Failed to load masterVolume:", e);
+            }
+        },
+
+        saveVolume() {
+            try {
+                localStorage.setItem("masterVolume", String(this.masterVolume));
+                localStorage.setItem("masterMuted", this.isMuted ? "1" : "0");
+            } catch (e) {
+                console.error("Failed to save masterVolume:", e);
+            }
+        },
+
+        applyMasterVolume() {
+            const vol = this.effectiveMasterVolume;
+            if (this.api && this.api.player) {
+                try {
+                    this.api.masterVolume = vol;
+                } catch (e) {
+                    console.error("Failed to apply masterVolume:", e);
+                }
+            }
+            if (this.currentAudio.startsWith("audio-") && this.$refs.audioPlayer) {
+                this.$refs.audioPlayer.volume = vol;
+            }
+        },
+
+        setMasterVolume(val) {
+            const num = Math.max(0, Math.min(100, Math.round(Number(val))));
+            if (Number.isNaN(num)) {
+                return;
+            }
+            this.masterVolume = num;
+            if (num > 0) {
+                this.lastNonZeroVolume = num;
+                this.isMuted = false;
+            } else {
+                this.isMuted = true;
+            }
+            this.saveVolume();
+            this.applyMasterVolume();
+        },
+
+        toggleMute() {
+            if (this.currentAudio === "none") {
+                return;
+            }
+            if (this.isMuted || this.masterVolume === 0) {
+                this.isMuted = false;
+                if (this.masterVolume === 0) {
+                    this.masterVolume = this.lastNonZeroVolume > 0 ? this.lastNonZeroVolume : 100;
+                }
+            } else {
+                this.lastNonZeroVolume = this.masterVolume;
+                this.isMuted = true;
+            }
+            this.saveVolume();
+            this.applyMasterVolume();
         },
 
         saveSetting() {
@@ -2398,12 +2507,42 @@ export default defineComponent({
                             :title="`Audio source: ${currentAudioLabel}`"
                         >
                             <font-awesome-icon
-                                :icon='["fas", currentAudio === "none" ? "volume-xmark" : "volume-high"]'
+                                :icon='["fas", "headphones"]'
                                 class="dock-icon"
                             />
                             <span class="dock-label compact-hide">{{ currentAudioLabel }}</span>
                             <font-awesome-icon :icon='["fas", "chevron-down"]' class="dock-caret compact-hide" />
                         </button>
+                    </div>
+
+                    <div
+                        class="volume-control"
+                        :class='{ disabled: currentAudio === "none", muted: isMuted || displayedVolume === 0 }'
+                        :title="`Volume: ${displayedVolume}% (M to mute)`"
+                    >
+                        <button
+                            type="button"
+                            class="volume-mute-btn"
+                            @click="toggleMute()"
+                            :disabled='currentAudio === "none"'
+                            :aria-label='isMuted || displayedVolume === 0 ? "Unmute" : "Mute"'
+                            :title='isMuted || displayedVolume === 0 ? "Unmute (M)" : "Mute (M)"'
+                        >
+                            <font-awesome-icon :icon='["fas", volumeIcon]' />
+                        </button>
+                        <input
+                            type="range"
+                            class="volume-slider"
+                            min="0"
+                            max="100"
+                            step="1"
+                            :value="displayedVolume"
+                            :style="{ '--vol-pct': displayedVolume + '%' }"
+                            :disabled='currentAudio === "none"'
+                            @input="setMasterVolume($event.target.value)"
+                            aria-label="Master volume"
+                        />
+                        <span class="volume-value compact-hide">{{ displayedVolume }}%</span>
                     </div>
                 </div>
 
@@ -3262,6 +3401,105 @@ $youtube-height: 200px;
     white-space: nowrap;
 }
 
+// Master volume control pill (matches Speed & Zoom controls)
+.volume-control {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding-right: 7px;
+    gap: 5px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+
+    &.disabled {
+        opacity: 0.45;
+    }
+
+    .volume-mute-btn {
+        width: 26px;
+        height: 100%;
+        background: transparent;
+        border: none;
+        border-right: 1px solid var(--border-subtle);
+        color: var(--text-secondary);
+        font-size: 0.74rem;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+
+        &:hover:not(:disabled) {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &:disabled {
+            cursor: not-allowed;
+        }
+    }
+
+    &.muted .volume-mute-btn {
+        color: var(--text-muted);
+    }
+
+    .volume-slider {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 62px;
+        height: 3px;
+        border-radius: 2px;
+        background: linear-gradient(
+            to right,
+            var(--text-primary) 0%,
+            var(--text-primary) var(--vol-pct, 100%),
+            var(--border-strong) var(--vol-pct, 100%),
+            var(--border-strong) 100%
+        );
+        outline: none;
+        cursor: pointer;
+
+        &::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 11px;
+            height: 11px;
+            border-radius: 50%;
+            background: var(--text-primary);
+            border: 1px solid var(--bg-surface);
+            cursor: pointer;
+            transition: transform 0.1s ease;
+        }
+
+        &:hover::-webkit-slider-thumb {
+            transform: scale(1.15);
+        }
+
+        &::-moz-range-thumb {
+            width: 11px;
+            height: 11px;
+            border-radius: 50%;
+            background: var(--text-primary);
+            border: 1px solid var(--bg-surface);
+            cursor: pointer;
+        }
+
+        &:disabled {
+            cursor: not-allowed;
+        }
+    }
+
+    .volume-value {
+        min-width: 30px;
+        text-align: right;
+        font-size: 0.72rem;
+        font-weight: 500;
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+    }
+}
+
 // Speed stepper pill (matches Zoom control)
 .speed-control {
     display: inline-flex;
@@ -3874,7 +4112,20 @@ $youtube-height: 200px;
     }
 
     .track-selector .track-name {
-        max-width: 96px;
+        max-width: 82px;
+    }
+
+    .volume-control {
+        padding-right: 5px;
+        gap: 4px;
+
+        .volume-mute-btn {
+            width: 24px;
+        }
+
+        .volume-slider {
+            width: 44px;
+        }
     }
 
     .speed-control .speed-value,

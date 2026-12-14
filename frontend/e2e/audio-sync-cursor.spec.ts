@@ -153,4 +153,37 @@ test.describe("synth audio continuity, A/V cursor sync, and flicker-free smooth 
         });
         expect(dock.scrollWidth).toBeLessThanOrEqual(dock.clientWidth);
     });
+
+    test("master volume slider, mute toggle, and persistence across reload", async ({ page, request }) => {
+        await waitForDemoTab(request);
+        await openTab(page, "synth");
+
+        const slider = page.locator(".volume-control .volume-slider");
+        await expect(slider).toBeVisible();
+
+        // Set volume to 40%
+        await slider.fill("40");
+        await slider.dispatchEvent("input");
+        await expect.poll(() => page.evaluate(() => window.api.masterVolume)).toBeCloseTo(0.4, 2);
+
+        // Mute via button -> masterVolume becomes 0
+        await page.locator(".volume-control .volume-mute-btn").click();
+        await expect.poll(() => page.evaluate(() => window.api.masterVolume)).toBeCloseTo(0, 2);
+
+        // Unmute via 'M' hotkey -> restores 40%
+        await page.keyboard.press("KeyM");
+        await expect.poll(() => page.evaluate(() => window.api.masterVolume)).toBeCloseTo(0.4, 2);
+
+        // Reload and confirm 40% volume persists after playerReady
+        await page.reload();
+        await page.waitForFunction(
+            () => (window as any).api?.score && (window as any).api?.player?.isReadyForPlayback,
+            { timeout: 15000 },
+        );
+        await expect.poll(() => page.evaluate(() => window.api.masterVolume)).toBeCloseTo(0.4, 2);
+
+        // Restore 100%
+        await slider.fill("100");
+        await slider.dispatchEvent("input");
+    });
 });
