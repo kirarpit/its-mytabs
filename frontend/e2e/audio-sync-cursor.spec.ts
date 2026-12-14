@@ -186,4 +186,27 @@ test.describe("synth audio continuity, A/V cursor sync, and flicker-free smooth 
         await slider.fill("100");
         await slider.dispatchEvent("input");
     });
+
+    test("default GP dynamics are auto-hidden and Fingerings Off hides score fingerings", async ({ page, request }) => {
+        await waitForDemoTab(request);
+        await openTab(page, "synth");
+
+        // Uniform untouched GP default F dynamics should be auto-hidden
+        const hideDyn = await page.evaluate(() => window.api.score.stylesheet.hideDynamics);
+        expect(hideDyn).toBe(true);
+
+        // Fingerings: Off must switch alphaTab away from ScoreDefault AND disable EffectFingering
+        await page.locator(".display-selector .button").click();
+        await page.locator(".display-menu .display-row", { hasText: "Fingerings" }).locator("button", { hasText: "Off" }).click();
+        const offState = await page.evaluate(() => ({
+            fingeringMode: window.api.settings.notation.fingeringMode,
+            effectFingering: window.api.settings.notation.elements.get(21), // NotationElement.EffectFingering
+        }));
+        expect(offState.fingeringMode).not.toBe(0); // Not ScoreDefault
+        expect(offState.effectFingering).toBe(false);
+
+        // Restore Score fingerings
+        await page.locator(".display-menu .display-row", { hasText: "Fingerings" }).locator("button", { hasText: "Score" }).click();
+        await page.locator(".display-menu .popover-close").click();
+    });
 });
