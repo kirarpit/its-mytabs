@@ -54,38 +54,53 @@ export default defineComponent({
 </script>
 
 <template>
-    <div class="form-container" data-cy="setup-form">
-        <div class="form">
-            <form @submit.prevent="submit">
-                <div style="font-size: 28px; font-weight: bold" class="mb-5 mt-5">
-                    It's MyTabs
+    <div class="auth-page" data-cy="setup-form">
+        <div class="auth-card surface-card">
+            <div class="auth-header">
+                <Logo />
+                <h1 class="auth-title">Welcome back</h1>
+                <p class="auth-subtitle">Sign in to access your tab library</p>
+            </div>
+
+            <form @submit.prevent="submit" class="auth-form">
+                <div class="mb-3">
+                    <label for="floatingInput" class="form-label">{{ $t("Email") }}</label>
+                    <input
+                        id="floatingInput"
+                        v-model="email"
+                        type="email"
+                        class="form-control"
+                        :placeholder='$t("Username")'
+                        autocomplete="email"
+                        required
+                    />
                 </div>
 
-                <div class="form-floating mt-3">
-                    <input id="floatingInput" v-model="email" type="email" class="form-control" :placeholder='$t("Username")' required>
-                    <label for="floatingInput">{{ $t("Email") }}</label>
+                <div class="mb-3">
+                    <label for="floatingPassword" class="form-label">{{ $t("Password") }}</label>
+                    <input
+                        id="floatingPassword"
+                        v-model="password"
+                        type="password"
+                        class="form-control"
+                        :placeholder='$t("Password")'
+                        autocomplete="current-password"
+                        required
+                    />
                 </div>
 
-                <div class="form-floating mt-3">
-                    <input id="floatingPassword" v-model="password" type="password" class="form-control" :placeholder='$t("Password")' required>
-                    <label for="floatingPassword">{{ $t("Password") }}</label>
+                <div class="form-check mb-3">
+                    <input class="form-check-input" id="rememberMe" type="checkbox" v-model="rememberMe" />
+                    <label class="form-check-label" for="rememberMe">
+                        {{ $t("Remember me") }}
+                    </label>
                 </div>
 
-                <!-- Remember me -->
-                <div class="mt-3">
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" id="rememberMe" type="checkbox" v-model="rememberMe">
-                        <label class="form-check-label" for="rememberMe">
-                            {{ $t("Remember me") }}
-                        </label>
-                    </div>
-                </div>
-
-                <button class="w-100 btn btn-primary mt-3" type="submit" :disabled="processing">
-                    {{ $t("Log in") }}
+                <button class="w-100 btn btn-primary auth-submit" type="submit" :disabled="processing">
+                    {{ processing ? "Signing in..." : $t("Log in") }}
                 </button>
 
-                <div class="error text-danger mt-3" v-if="error">
+                <div class="auth-error" v-if="error">
                     {{ error }}
                 </div>
             </form>
@@ -94,18 +109,62 @@ export default defineComponent({
 </template>
 
 <style scoped lang="scss">
-.form-container {
+.auth-page {
+    flex: 1;
     display: flex;
     align-items: center;
-    padding-top: 40px;
-    padding-bottom: 40px;
+    justify-content: center;
+    padding: 40px 16px;
 }
 
-.form {
+.auth-card {
     width: 100%;
-    max-width: 330px;
-    padding: 15px;
-    margin: auto;
+    max-width: 380px;
+    padding: 32px 28px;
+}
+
+.auth-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    margin-bottom: 24px;
+}
+
+.auth-title {
+    margin: 14px 0 4px;
+    font-size: 1.25rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+}
+
+.auth-subtitle {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--text-muted);
+}
+
+.auth-form {
+    .form-check-label {
+        font-size: 0.84rem;
+        color: var(--text-secondary);
+    }
+}
+
+.auth-submit {
+    height: 40px;
+    font-size: 0.9rem;
+}
+
+.auth-error {
+    margin-top: 14px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background-color: var(--danger-soft);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: var(--danger);
+    font-size: 0.84rem;
     text-align: center;
 }
 </style>

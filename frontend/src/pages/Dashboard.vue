@@ -1,16 +1,10 @@
 <script>
 import { defineComponent } from "vue";
-import { BButton, BButtonGroup, BFormInput, BSpinner } from "bootstrap-vue-next";
 import { authClient, isLoggedIn } from "../auth-client.ts";
-import { notify } from "@kyvg/vue3-notification";
 import Logo from "../components/Logo.vue";
 
 export default defineComponent({
     components: {
-        BButton,
-        BButtonGroup,
-        BFormInput,
-        BSpinner,
         Logo,
     },
     data() {
@@ -31,7 +25,7 @@ export default defineComponent({
     },
     methods: {
         async signOut() {
-            const res = await authClient.signOut();
+            await authClient.signOut();
             this.$router.push("/login");
         },
         onSetFixedHeader(val) {
@@ -43,143 +37,175 @@ export default defineComponent({
 
 <template>
     <div
+        class="dashboard-root"
         :class='{
             "fixed-navbar": fixedNavbar,
         }'
     >
-        <div class="my-navbar">
-            <Logo />
+        <header class="my-navbar">
+            <div class="navbar-inner">
+                <Logo />
 
-            <div class="toolbar">
-                <div class="left" v-show="ready">
-                    <router-link to="/" v-if="isLoggedIn">
-                        <font-awesome-icon :icon='["fas", "folder"]' />
-                        Tabs
-                    </router-link>
+                <nav class="toolbar" aria-label="Primary navigation">
+                    <div class="nav-group left" v-show="ready">
+                        <router-link to="/" exact-active-class="active" class="nav-pill" v-if="isLoggedIn">
+                            <font-awesome-icon :icon='["fas", "folder"]' class="nav-icon" />
+                            <span class="nav-label">Tabs</span>
+                        </router-link>
 
-                    <router-link to="/new-tab" v-if="isLoggedIn">
-                        <font-awesome-icon :icon='["fas", "plus"]' />
-                        New Tab
-                    </router-link>
+                        <router-link to="/new-tab" class="nav-pill" v-if="isLoggedIn">
+                            <font-awesome-icon :icon='["fas", "plus"]' class="nav-icon" />
+                            <span class="nav-label">New Tab</span>
+                        </router-link>
 
-                    <router-link to="/settings">
-                        <font-awesome-icon :icon='["fas", "gear"]' />
-                        Settings
-                    </router-link>
-                </div>
+                        <router-link to="/settings" class="nav-pill">
+                            <font-awesome-icon :icon='["fas", "gear"]' class="nav-icon" />
+                            <span class="nav-label">Settings</span>
+                        </router-link>
+                    </div>
 
-                <div class="right" v-show="ready">
-                    <a href="#" @click.prevent="signOut()" v-if="isLoggedIn">
-                        <font-awesome-icon :icon='["fas", "arrow-right-from-bracket"]' />
-                        Log out
-                    </a>
+                    <div class="nav-group right" v-show="ready">
+                        <a href="#" class="nav-pill nav-action" @click.prevent="signOut()" v-if="isLoggedIn" title="Log out">
+                            <font-awesome-icon :icon='["fas", "arrow-right-from-bracket"]' class="nav-icon" />
+                            <span class="nav-label">Log out</span>
+                        </a>
 
-                    <router-link to="/login" v-else>
-                        <font-awesome-icon :icon='["fas", "arrow-right-to-bracket"]' />
-                        Log in
-                    </router-link>
-                </div>
+                        <router-link to="/login" class="nav-pill nav-action" v-else title="Log in">
+                            <font-awesome-icon :icon='["fas", "arrow-right-to-bracket"]' class="nav-icon" />
+                            <span class="nav-label">Log in</span>
+                        </router-link>
+                    </div>
+                </nav>
             </div>
-        </div>
+        </header>
 
-        <router-view v-slot="{ Component }">
-            <component :is="Component" @setFixedHeader="onSetFixedHeader" />
-        </router-view>
+        <main class="dashboard-content">
+            <router-view v-slot="{ Component }">
+                <component :is="Component" @setFixedHeader="onSetFixedHeader" />
+            </router-view>
+        </main>
     </div>
 </template>
 
 <style lang="scss" scoped>
-@import "../styles/vars.scss";
-
-$navHeight: 100px;
+.dashboard-root {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
 
 .fixed-navbar {
+    padding-top: var(--nav-height);
+
     .my-navbar {
         position: fixed;
         top: 0;
         left: 0;
         right: 0;
         z-index: 1000;
-        width: 100vw;
-        margin-bottom: 0;
-        background-color: #212529;
+        width: 100%;
     }
 }
 
 .my-navbar {
-    height: $navHeight;
-    border-bottom: 1px solid #3c3b40;
+    height: var(--nav-height);
+    background-color: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     display: flex;
-    justify-content: center;
     align-items: center;
-    margin-bottom: 20px;
 
-    [data-bs-theme="light"] & {
-        border-bottom-color: #dadada;
+    .navbar-inner {
+        width: 100%;
+        padding: 0 20px;
+        display: flex;
+        align-items: center;
+        gap: 24px;
     }
 
     .toolbar {
-        padding: 0 30px 0 40px;
         flex: 1;
         display: flex;
+        align-items: center;
         justify-content: space-between;
+        gap: 12px;
+        min-width: 0;
+    }
 
-        & > div {
-            flex-grow: 4;
-            display: flex;
-            column-gap: 50px;
+    .nav-group {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
 
-            &.left {
-                justify-content: flex-start;
-            }
+    .nav-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        height: 32px;
+        padding: 0 11px;
+        border-radius: var(--radius-sm);
+        font-size: 0.86rem;
+        font-weight: 500;
+        color: var(--text-secondary);
+        transition: background-color 0.15s ease, color 0.15s ease;
+        white-space: nowrap;
 
-            &.right {
-                justify-content: flex-end;
-            }
+        .nav-icon {
+            font-size: 0.82rem;
+            opacity: 0.82;
+        }
 
-            & > a {
-                display: flex;
-                align-items: center;
-                justify-content: center;
+        &:hover {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
 
-                // item from top to bottom
-                flex-direction: column;
+            .nav-icon {
+                opacity: 1;
             }
         }
 
-        svg {
-            font-size: 20px;
+        &.active {
+            background-color: var(--accent-soft);
+            color: var(--text-primary);
+
+            .nav-icon {
+                color: var(--accent);
+                opacity: 1;
+            }
+        }
+    }
+
+    .nav-action {
+        color: var(--text-muted);
+
+        &:hover {
+            color: var(--text-primary);
         }
     }
 }
 
-.fixed-navbar {
-    padding-top: $navHeight + 20px;
+.dashboard-content {
+    flex: 1;
 }
 
-.mobile {
-    $navHeightMobile: 75px;
-
+@media (max-width: 640px) {
     .my-navbar {
-        height: $navHeightMobile;
-
-        .navbar-brand {
-            width: $navHeightMobile;
-            height: $navHeightMobile;
-            font-size: 15px;
+        .navbar-inner {
+            padding: 0 12px;
+            gap: 10px;
         }
 
-        .toolbar {
-            padding: 0 0 0 10px;
-
-            & > div {
-                column-gap: 10px;
-            }
+        .nav-pill {
+            padding: 0 9px;
+            gap: 5px;
+            font-size: 0.82rem;
         }
-    }
 
-    .fixed-navbar {
-        padding-top: $navHeightMobile + 20px;
+        .nav-action .nav-label {
+            display: none;
+        }
     }
 }
 </style>

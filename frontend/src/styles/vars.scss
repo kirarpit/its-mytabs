@@ -1,12 +1,34 @@
-$dark1: #1c2024;
-$color2-dark: #535d65;
+// Surface & neutral tokens (SCSS compile-time defaults for Bootstrap)
+$dark1: #14171c;
+$color2-dark: #8b949e;
 
-// Bootstrap Override
-$primary: #3131c6;
-$link-color-dark: #b0c5d5;
-$link-hover-color-dark: white;
-$border-color-dark: #222;
-$border-radius: 3px;
-$form-check-input-bg: $dark1;
-$checkbox-border-color-dark: #b0c5d5;
-$form-check-input-border: var(--bs-border-width) solid #{$checkbox-border-color-dark};
+// Bootstrap 5 Variable Overrides
+$font-family-sans-serif: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+$primary: #6366f1;
+$secondary: #262b35;
+$danger: #ef4444;
+$warning: #f59e0b;
+$success: #10b981;
+$info: #38bdf8;
+
+$body-bg-dark: #0d0f12;
+$body-color-dark: #f1f3f5;
+$body-bg: #f6f7f9;
+$body-color: #111827;
+
+$link-color-dark: #a5b4fc;
+$link-hover-color-dark: #c7d2fe;
+$link-color: #4f46e5;
+$link-hover-color: #4338ca;
+
+$border-color-dark: rgba(255, 255, 255, 0.08);
+$border-color: rgba(15, 23, 42, 0.09);
+
+$border-radius: 8px;
+$border-radius-sm: 6px;
+$border-radius-lg: 12px;
+
+$input-bg-dark: #181c23;
+$form-check-input-bg: #181c23;
+$checkbox-border-color-dark: #525b6a;
+$form-check-input-border: 1px solid #{$checkbox-border-color-dark};

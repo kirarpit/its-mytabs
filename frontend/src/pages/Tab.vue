@@ -161,6 +161,21 @@ export default defineComponent({
                 return undefined;
             }
         },
+
+        currentAudioLabel() {
+            if (this.currentAudio === "synth") {
+                return "Synth";
+            } else if (this.currentAudio === "backingTrack") {
+                return "Backing";
+            } else if (this.currentAudio.startsWith("youtube-")) {
+                return "YouTube";
+            } else if (this.currentAudio.startsWith("audio-")) {
+                return "Audio";
+            } else if (this.currentAudio === "none") {
+                return "Muted";
+            }
+            return "Audio";
+        },
     },
 
     watch: {
@@ -2080,261 +2095,574 @@ export default defineComponent({
 </script>
 
 <template>
-    <div class="main" :class='{ "light": this.setting.scoreColor === "light", "cursor-snap": !animatedCursor }'>
-        <h1>{{ tab.title }}</h1>
-        <h2>{{ tab.artist }}</h2>
-        <div class="key-signature badge bg-secondary" v-if="keySignature && setting.showKeySignature">
-            {{ keySignature }}
+    <div class="tab-page" :class='{ "light": this.setting.scoreColor === "light", "cursor-snap": !animatedCursor }'>
+        <!-- Compact Song Header -->
+        <div class="song-header">
+            <div class="song-meta">
+                <h1 class="song-title">{{ tab.title || "Untitled" }}</h1>
+                <span v-if="tab.artist" class="song-divider">·</span>
+                <h2 v-if="tab.artist" class="song-artist">{{ tab.artist }}</h2>
+                <span class="key-signature" v-if="keySignature && setting.showKeySignature">
+                    {{ keySignature }}
+                </span>
+            </div>
+
+            <div class="song-actions" v-if="isLoggedIn">
+                <button class="header-edit-btn" @click="edit()" title="Edit tab info, audio &amp; sync">
+                    <font-awesome-icon :icon='["fas", "pen"]' />
+                    <span class="edit-label">Edit</span>
+                </button>
+            </div>
         </div>
-        <div ref="bassTabContainer" v-pre></div>
+
+        <!-- Score Canvas -->
+        <div class="score-surface">
+            <div ref="bassTabContainer" v-pre></div>
+        </div>
 
         <!-- Just add a margin, don't let youtube player overlay the tab -->
         <div :class='{ "yt-margin": currentAudio.startsWith(`youtube-`) }'></div>
 
+        <!-- Sleek Docked Bottom Transport Bar -->
         <div class="toolbar" :class='{ "auto-hide": setting.toolbarAutoHide }'>
-            <div class="scroll">
-                <div class="track-selector selector" ref="trackSelector">
-                    <div class="button" @click='showList("track")'>
-                        <span v-if="tracks.length > 0">{{ tracks[selectedTrack].name }}</span>
-                        <span v-else>Loading...</span>
-                    </div>
-                </div>
-
-                <div class="audio-selector selector" ref="audioSelector">
-                    <div class="button" @click='showList("audio")'>
-                        Audio
-                    </div>
-                </div>
-
-                <button class="btn btn-warning" @click="playFromHighlightedRange()" v-if="playbackRange">
-                    <font-awesome-icon :icon='["fas", "play"]' />
-                    Restart
-                </button>
-
-                <button class="btn btn-primary" @click="playPause" :class="{ active: playing }">
-                    <span v-if="!playing">
-                        <font-awesome-icon :icon='["fas", "play"]' />
-                        Play
-                    </span>
-                    <span v-else>
-                        <font-awesome-icon :icon='["fas", "pause"]' />
-                        Pause
-                    </span>
-                </button>
-                <button class="btn btn-secondary" @click="loop()" :class="{ active: isLooping }">
-                    <font-awesome-icon :icon='["fas", "check"]' v-if="isLooping" />
-                    Loop
-                </button>
-                <button class="btn btn-secondary" @click="countIn()" :class='{ active: enableCountIn }'>
-                    <font-awesome-icon :icon='["fas", "check"]' v-if="enableCountIn" />
-                    Count in
-                </button>
-                <button class="btn btn-secondary" @click="metronome()" :class='{ active: enableMetronome, disabled: currentAudio !== "synth" }'>
-                    <font-awesome-icon :icon='["fas", "check"]' v-if="enableMetronome" />
-                    Metronome
-                </button>
-
-                <div class="select-percentage">
-                    Speed: <input type="number" class="form-control" min="0" max="1000" step="1" v-model="speed" /> (%)
-                </div>
-
-                <div class="zoom-control" title="Zoom (- / =)">
-                    <button class="btn btn-secondary zoom-btn" @click="zoomOut" :disabled="!canZoomOut" aria-label="Zoom out">
-                        <font-awesome-icon :icon='["fas", "minus"]' />
-                    </button>
-                    <button class="btn btn-secondary zoom-value" @click="resetZoom" title="Reset zoom to 100%">
-                        {{ zoomPercent }}%
-                    </button>
-                    <button class="btn btn-secondary zoom-btn" @click="zoomIn" :disabled="!canZoomIn" aria-label="Zoom in">
-                        <font-awesome-icon :icon='["fas", "plus"]' />
-                    </button>
-                </div>
-
-                <div class="display-selector selector" ref="displaySelector">
-                    <div class="button" :class="{ active: showDisplayMenu }" @click='showList("display")'>
-                        <font-awesome-icon :icon='["fas", "sliders"]' class="me-1" />
-                        Display
-                    </div>
-                </div>
-
-                <div class="btn-edit" v-if="isLoggedIn">
-                    <button class="btn btn-secondary" @click="edit()">
-                        Edit
-                    </button>
-                </div>
-            </div>
-
-            <div class="track-list list" v-if="showTrackList" ref="trackList">
-                <div class="p-2 text-end list-header">
-                    <font-awesome-icon :icon='["fas", "xmark"]' class="me-2 close" @click="showTrackList = false" />
-                </div>
-
-                <div class="track item" v-for="track in tracks" :key="track.id" :class="{ active: selectedTrack === track.id }">
-                    <div class="name" @click="changeTrack(track.id)">{{ track.name }}</div>
-                    <div class="list-button solo" @click="toggleSolo(track.id)" :class="{ active: soloTrackID === track.id }">Solo</div>
-                    <div class="list-button mute" @click="toggleMute(track.id)" :class="{ active: muteTrackList[track.id] }">Mute</div>
-                    <div class="list-button select-percentage">
-                        Volume: <input type="number" min="0" max="1000" step="1" value="100" @change="toggleVolume(track.id, $event.target.value)" /> (%)
-                    </div>
-                </div>
-            </div>
-
-            <div class="audio-list list" v-if="showAudioList" ref="audioList">
-                <div class="p-2 text-end list-header">
-                    <font-awesome-icon :icon='["fas", "xmark"]' class="me-2 close" @click="showAudioList = false" />
-                </div>
-
-                <div class="audio item" @click="audioSynth" :class='{ active: currentAudio === "synth" }'>
-                    <div class="name">Synth</div>
-                </div>
-
-                <div class="audio item" @click="audioBackingTrack" :class='{ active: currentAudio === "backingTrack" }' v-if="enableBackingTrack">
-                    <div class="name">Embedded Backing Track</div>
-                </div>
-
-                <div class="audio item" @click="audioYoutube(youtube.videoID)" v-for="youtube in youtubeList" :key="youtube.id" :class='{ active: currentAudio === "youtube-" + youtube.videoID }'>
-                    <div class="name">Youtube: {{ youtube.videoID }}</div>
-                </div>
-
-                <div class="audio item" @click="audioFile(audio.filename)" v-for="audio in audioList" :key="audio.filename" :class='{ active: currentAudio === "audio-" + audio.filename }'>
-                    <div class="name">{{ audio.filename }}</div>
-                </div>
-
-                <!-- No Audio -->
-                <div
-                    class="audio item"
-                    @click='currentAudio = "none";
-                    closeAllList()'
-                    :class='{ active: currentAudio === "none" }'
-                >
-                    <div class="name">No Audio (Mute)</div>
-                </div>
-
-                <div class="ms-4 me-4 mt-3 mb-3" v-if="isLoggedIn">
-                    <router-link :to="`/tab/${tab.id}/edit/audio`">Add Youtube or Audio File...</router-link>
-                </div>
-            </div>
-
-            <div class="display-menu list" v-if="showDisplayMenu" ref="displayMenu">
-                <div class="p-2 d-flex align-items-center justify-content-between list-header">
-                    <span class="ms-2 fw-bold">Display &amp; Sync</span>
-                    <font-awesome-icon :icon='["fas", "xmark"]' class="me-2 close" @click="showDisplayMenu = false" />
-                </div>
-
-                <div class="display-section">
-                    <div class="display-label">Stave Mode</div>
-                    <div class="display-btn-group">
-                        <button class="display-chip" :class='{ active: setting.scoreStyle === "score-tab" }' @click='setScoreStyle("score-tab")'>Score + Tab</button>
-                        <button class="display-chip" :class='{ active: setting.scoreStyle === "score" }' @click='setScoreStyle("score")'>Score</button>
-                        <button class="display-chip" :class='{ active: setting.scoreStyle === "tab" }' @click='setScoreStyle("tab")'>Tab</button>
-                        <button class="display-chip" :class='{ active: setting.scoreStyle === "horizontal-tab" }' @click='setScoreStyle("horizontal-tab")'>Horizontal</button>
-                    </div>
-                </div>
-
-                <div class="display-section display-row">
-                    <div>
-                        <div class="display-label mb-0">Full-contrast voices</div>
-                        <div class="display-hint">Crisp bass &amp; inner voices</div>
-                    </div>
+            <div class="dock-inner scroll">
+                <!-- Group 1: Transport -->
+                <div class="dock-group">
                     <button
-                        class="display-chip"
-                        :class="{ active: setting.fullContrastVoices !== false }"
-                        @click="toggleFullContrastVoices"
+                        class="dock-btn dock-play"
+                        @click="playPause"
+                        :class="{ active: playing }"
+                        :title='playing ? "Pause (Space)" : "Play (Space)"'
                     >
-                        {{ setting.fullContrastVoices !== false ? "On" : "Off" }}
+                        <font-awesome-icon :icon='["fas", playing ? "pause" : "play"]' />
+                        <span class="dock-label">{{ playing ? "Pause" : "Play" }}</span>
+                    </button>
+
+                    <button
+                        class="dock-btn dock-restart"
+                        @click="playFromHighlightedRange()"
+                        v-if="playbackRange"
+                        title="Restart highlighted range (Up Arrow)"
+                    >
+                        <font-awesome-icon :icon='["fas", "rotate-left"]' />
+                        <span class="dock-label compact-hide">Restart</span>
                     </button>
                 </div>
 
-                <div class="display-section">
-                    <div class="display-label">Bars per row</div>
-                    <div class="display-btn-group">
+                <span class="dock-divider" aria-hidden="true"></span>
+
+                <!-- Group 2: Track & Audio -->
+                <div class="dock-group">
+                    <div class="track-selector selector" ref="trackSelector">
                         <button
-                            v-for="b in [-1, 3, 4, 5, 6]"
-                            :key="b"
-                            class="display-chip"
-                            :class="{ active: (setting.barsPerRow ?? -1) === b }"
-                            @click="setBarsPerRow(b)"
+                            type="button"
+                            class="dock-btn dock-select"
+                            :class="{ active: showTrackList }"
+                            @click='showList("track")'
+                            :title='tracks.length > 0 ? tracks[selectedTrack].name : "Select track"'
                         >
-                            {{ b === -1 ? "Auto" : b }}
+                            <font-awesome-icon :icon='["fas", "music"]' class="dock-icon" />
+                            <span class="track-name" v-if="tracks.length > 0">{{ tracks[selectedTrack].name }}</span>
+                            <span class="track-name" v-else>Loading...</span>
+                            <font-awesome-icon :icon='["fas", "chevron-down"]' class="dock-caret" />
+                        </button>
+                    </div>
+
+                    <div class="audio-selector selector" ref="audioSelector">
+                        <button
+                            type="button"
+                            class="dock-btn dock-select"
+                            :class='{ active: showAudioList || currentAudio !== "synth" }'
+                            @click='showList("audio")'
+                            :title="`Audio source: ${currentAudioLabel}`"
+                        >
+                            <font-awesome-icon
+                                :icon='["fas", currentAudio === "none" ? "volume-xmark" : "volume-high"]'
+                                class="dock-icon"
+                            />
+                            <span class="dock-label compact-hide">{{ currentAudioLabel }}</span>
+                            <font-awesome-icon :icon='["fas", "chevron-down"]' class="dock-caret compact-hide" />
                         </button>
                     </div>
                 </div>
 
-                <div class="display-section">
-                    <div class="display-label">Spacing</div>
-                    <div class="display-btn-group">
-                        <button class="display-chip" :class="{ active: (setting.stretchForce ?? 1) === 0.75 }" @click="setStretchForce(0.75)">Compact</button>
-                        <button class="display-chip" :class="{ active: (setting.stretchForce ?? 1) === 1 }" @click="setStretchForce(1)">Normal</button>
-                        <button class="display-chip" :class="{ active: (setting.stretchForce ?? 1) === 1.25 }" @click="setStretchForce(1.25)">Relaxed</button>
+                <span class="dock-divider" aria-hidden="true"></span>
+
+                <!-- Group 3: Practice Tools & Speed -->
+                <div class="dock-group">
+                    <button
+                        type="button"
+                        class="dock-btn dock-toggle"
+                        @click="loop()"
+                        :class="{ active: isLooping }"
+                        title="Loop playback"
+                    >
+                        <font-awesome-icon :icon='["fas", "repeat"]' class="dock-icon" />
+                        <span class="dock-label compact-hide">Loop</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        class="dock-btn dock-toggle"
+                        @click="countIn()"
+                        :class="{ active: enableCountIn }"
+                        title="Count-in before playback"
+                    >
+                        <font-awesome-icon :icon='["fas", "stopwatch"]' class="dock-icon" />
+                        <span class="dock-label compact-hide">Count in</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        class="dock-btn dock-toggle"
+                        @click="metronome()"
+                        :class='{ active: enableMetronome, disabled: currentAudio !== "synth" }'
+                        :disabled='currentAudio !== "synth"'
+                        title="Metronome (Synth audio only)"
+                    >
+                        <font-awesome-icon :icon='["fas", "wave-square"]' class="dock-icon" />
+                        <span class="dock-label compact-hide">Metronome</span>
+                    </button>
+
+                    <div class="speed-pill select-percentage" title="Playback speed (%)">
+                        <span class="speed-prefix compact-hide">Speed</span>
+                        <input
+                            type="number"
+                            class="speed-input"
+                            min="20"
+                            max="1000"
+                            step="5"
+                            v-model.number="speed"
+                            aria-label="Playback speed percentage"
+                        />
+                        <span class="speed-unit">%</span>
                     </div>
                 </div>
 
-                <div class="display-section">
-                    <div class="display-label">Fingerings</div>
-                    <div class="display-btn-group">
-                        <button class="display-chip" :class='{ active: (setting.fingeringMode || "score") === "score" }' @click='setFingeringMode("score")'>On Score</button>
-                        <button class="display-chip" :class='{ active: setting.fingeringMode === "effect-band" }' @click='setFingeringMode("effect-band")'>Effect Band</button>
-                        <button class="display-chip" :class='{ active: setting.fingeringMode === "hidden" }' @click='setFingeringMode("hidden")'>Hidden</button>
-                    </div>
-                </div>
+                <span class="dock-divider" aria-hidden="true"></span>
 
-                <div class="display-section display-row">
-                    <div class="display-label mb-0">Score Theme</div>
-                    <div class="display-btn-group">
-                        <button class="display-chip" :class='{ active: setting.scoreColor === "light" }' @click='setScoreColor("light")'>Light</button>
-                        <button class="display-chip" :class='{ active: setting.scoreColor === "dark" }' @click='setScoreColor("dark")'>Dark</button>
+                <!-- Group 4: View, Zoom & Display -->
+                <div class="dock-group dock-group-end">
+                    <div class="zoom-control" title="Zoom (- / =)">
+                        <button
+                            type="button"
+                            class="zoom-btn"
+                            @click="zoomOut"
+                            :disabled="!canZoomOut"
+                            aria-label="Zoom out"
+                        >
+                            <font-awesome-icon :icon='["fas", "minus"]' />
+                        </button>
+                        <button
+                            type="button"
+                            class="zoom-value"
+                            @click="resetZoom"
+                            title="Reset zoom to 100%"
+                        >
+                            {{ zoomPercent }}%
+                        </button>
+                        <button
+                            type="button"
+                            class="zoom-btn"
+                            @click="zoomIn"
+                            :disabled="!canZoomIn"
+                            aria-label="Zoom in"
+                        >
+                            <font-awesome-icon :icon='["fas", "plus"]' />
+                        </button>
                     </div>
-                </div>
 
-                <div class="display-section display-row">
-                    <div class="display-label mb-0">Cursor Mode</div>
-                    <div class="display-btn-group">
-                        <button class="display-chip" :class="{ active: !animatedCursor }" @click='setCursorMode("snap")'>Snap</button>
-                        <button class="display-chip" :class="{ active: animatedCursor }" @click='setCursorMode("smooth")'>Smooth</button>
-                    </div>
-                </div>
-
-                <div class="display-section">
-                    <div class="d-flex align-items-center justify-content-between mb-1">
-                        <span class="display-label mb-0">Visual Sync Offset</span>
-                        <span class="sync-offset-val">
-                            {{ (setting.visualSyncOffsetMs || 0) > 0 ? "+" : "" }}{{ setting.visualSyncOffsetMs || 0 }} ms
-                            <button
-                                v-if="(setting.visualSyncOffsetMs || 0) !== 0"
-                                class="reset-offset-btn"
-                                @click="setVisualSyncOffset(0)"
-                                title="Reset offset to 0 ms"
-                            >
-                                Reset
-                            </button>
-                        </span>
-                    </div>
-                    <input
-                        type="range"
-                        class="form-range sync-slider"
-                        min="-150"
-                        max="150"
-                        step="5"
-                        :value="setting.visualSyncOffsetMs || 0"
-                        @input="setVisualSyncOffset($event.target.value)"
-                    />
-                    <div class="d-flex justify-content-between display-hint">
-                        <span>-150ms (earlier)</span>
-                        <span>0</span>
-                        <span>+150ms (later)</span>
+                    <div class="display-selector selector" ref="displaySelector">
+                        <button
+                            type="button"
+                            class="dock-btn dock-select"
+                            :class="{ active: showDisplayMenu }"
+                            @click='showList("display")'
+                            title="Display &amp; Sync settings"
+                        >
+                            <font-awesome-icon :icon='["fas", "sliders"]' class="dock-icon" />
+                            <span class="dock-label narrow-hide">Display</span>
+                        </button>
                     </div>
                 </div>
             </div>
 
-            <!-- USE v-show, because youtube player is not vue  -->
+            <!-- Track List Popover -->
+            <Transition name="popover">
+                <div class="track-list list popover-card" v-if="showTrackList" ref="trackList">
+                    <div class="list-header">
+                        <span class="list-title">Tracks</span>
+                        <button type="button" class="popover-close" @click="showTrackList = false" aria-label="Close">
+                            <font-awesome-icon :icon='["fas", "xmark"]' />
+                        </button>
+                    </div>
+
+                    <div class="popover-body">
+                        <div
+                            class="track item"
+                            v-for="track in tracks"
+                            :key="track.id"
+                            :class="{ active: selectedTrack === track.id }"
+                        >
+                            <div class="name" @click="changeTrack(track.id)">
+                                <span class="active-dot" v-if="selectedTrack === track.id"></span>
+                                <span class="track-item-label">{{ track.name }}</span>
+                            </div>
+                            <div class="track-controls">
+                                <button
+                                    type="button"
+                                    class="mini-pill solo"
+                                    @click="toggleSolo(track.id)"
+                                    :class="{ active: soloTrackID === track.id }"
+                                    title="Solo track"
+                                >
+                                    S
+                                </button>
+                                <button
+                                    type="button"
+                                    class="mini-pill mute"
+                                    @click="toggleMute(track.id)"
+                                    :class="{ active: muteTrackList[track.id] }"
+                                    title="Mute track"
+                                >
+                                    M
+                                </button>
+                                <div class="vol-wrap" title="Track volume (%)">
+                                    <input
+                                        type="number"
+                                        class="vol-input"
+                                        min="0"
+                                        max="1000"
+                                        step="5"
+                                        value="100"
+                                        @change="toggleVolume(track.id, $event.target.value)"
+                                        aria-label="Track volume"
+                                    />
+                                    <span class="vol-unit">%</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </Transition>
+
+            <!-- Audio Source Popover -->
+            <Transition name="popover">
+                <div class="audio-list list popover-card" v-if="showAudioList" ref="audioList">
+                    <div class="list-header">
+                        <span class="list-title">Audio Source</span>
+                        <button type="button" class="popover-close" @click="showAudioList = false" aria-label="Close">
+                            <font-awesome-icon :icon='["fas", "xmark"]' />
+                        </button>
+                    </div>
+
+                    <div class="popover-body">
+                        <div class="audio item" @click="audioSynth" :class='{ active: currentAudio === "synth" }'>
+                            <div class="name">
+                                <span class="active-dot" v-if='currentAudio === "synth"'></span>
+                                Synth (Built-in)
+                            </div>
+                        </div>
+
+                        <div
+                            class="audio item"
+                            @click="audioBackingTrack"
+                            :class='{ active: currentAudio === "backingTrack" }'
+                            v-if="enableBackingTrack"
+                        >
+                            <div class="name">
+                                <span class="active-dot" v-if='currentAudio === "backingTrack"'></span>
+                                Embedded Backing Track
+                            </div>
+                        </div>
+
+                        <div
+                            class="audio item"
+                            @click="audioYoutube(youtube.videoID)"
+                            v-for="youtube in youtubeList"
+                            :key="youtube.id"
+                            :class='{ active: currentAudio === "youtube-" + youtube.videoID }'
+                        >
+                            <div class="name">
+                                <span class="active-dot" v-if='currentAudio === "youtube-" + youtube.videoID'></span>
+                                YouTube: {{ youtube.videoID }}
+                            </div>
+                        </div>
+
+                        <div
+                            class="audio item"
+                            @click="audioFile(audio.filename)"
+                            v-for="audio in audioList"
+                            :key="audio.filename"
+                            :class='{ active: currentAudio === "audio-" + audio.filename }'
+                        >
+                            <div class="name">
+                                <span class="active-dot" v-if='currentAudio === "audio-" + audio.filename'></span>
+                                {{ audio.filename }}
+                            </div>
+                        </div>
+
+                        <!-- No Audio -->
+                        <div
+                            class="audio item"
+                            @click='currentAudio = "none"; closeAllList()'
+                            :class='{ active: currentAudio === "none" }'
+                        >
+                            <div class="name">
+                                <span class="active-dot" v-if='currentAudio === "none"'></span>
+                                No Audio (Mute)
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="popover-footer" v-if="isLoggedIn">
+                        <router-link :to="`/tab/${tab.id}/edit/audio`" class="popover-footer-link">
+                            <font-awesome-icon :icon='["fas", "plus"]' />
+                            Add YouTube or Audio File...
+                        </router-link>
+                    </div>
+                </div>
+            </Transition>
+
+            <!-- Display & Sync Popover -->
+            <Transition name="popover">
+                <div class="display-menu list popover-card" v-if="showDisplayMenu" ref="displayMenu">
+                    <div class="list-header">
+                        <span class="list-title">Display &amp; Sync</span>
+                        <button type="button" class="popover-close" @click="showDisplayMenu = false" aria-label="Close">
+                            <font-awesome-icon :icon='["fas", "xmark"]' />
+                        </button>
+                    </div>
+
+                    <div class="popover-body">
+                        <div class="display-section">
+                            <div class="display-label">Stave Mode</div>
+                            <div class="segmented-group">
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: setting.scoreStyle === "score-tab" }'
+                                    @click='setScoreStyle("score-tab")'
+                                >
+                                    Score + Tab
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: setting.scoreStyle === "score" }'
+                                    @click='setScoreStyle("score")'
+                                >
+                                    Score
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: setting.scoreStyle === "tab" }'
+                                    @click='setScoreStyle("tab")'
+                                >
+                                    Tab
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: setting.scoreStyle === "horizontal-tab" }'
+                                    @click='setScoreStyle("horizontal-tab")'
+                                >
+                                    Horizontal
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="display-section display-row">
+                            <div>
+                                <div class="display-label mb-0">Full-contrast voices</div>
+                                <div class="display-hint">Crisp bass &amp; inner voices</div>
+                            </div>
+                            <button
+                                type="button"
+                                role="switch"
+                                :aria-checked="setting.fullContrastVoices !== false"
+                                class="toggle-switch"
+                                :class="{ active: setting.fullContrastVoices !== false }"
+                                @click="toggleFullContrastVoices"
+                            >
+                                <span class="toggle-thumb"></span>
+                            </button>
+                        </div>
+
+                        <div class="display-section">
+                            <div class="display-label">Bars per row</div>
+                            <div class="segmented-group">
+                                <button
+                                    type="button"
+                                    v-for="b in [-1, 3, 4, 5, 6]"
+                                    :key="b"
+                                    class="display-chip"
+                                    :class="{ active: (setting.barsPerRow ?? -1) === b }"
+                                    @click="setBarsPerRow(b)"
+                                >
+                                    {{ b === -1 ? "Auto" : b }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="display-section">
+                            <div class="display-label">Spacing</div>
+                            <div class="segmented-group">
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class="{ active: (setting.stretchForce ?? 1) === 0.75 }"
+                                    @click="setStretchForce(0.75)"
+                                >
+                                    Compact
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class="{ active: (setting.stretchForce ?? 1) === 1 }"
+                                    @click="setStretchForce(1)"
+                                >
+                                    Normal
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class="{ active: (setting.stretchForce ?? 1) === 1.25 }"
+                                    @click="setStretchForce(1.25)"
+                                >
+                                    Relaxed
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="display-section">
+                            <div class="display-label">Fingerings</div>
+                            <div class="segmented-group">
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: (setting.fingeringMode || "score") === "score" }'
+                                    @click='setFingeringMode("score")'
+                                >
+                                    On Score
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: setting.fingeringMode === "effect-band" }'
+                                    @click='setFingeringMode("effect-band")'
+                                >
+                                    Effect Band
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: setting.fingeringMode === "hidden" }'
+                                    @click='setFingeringMode("hidden")'
+                                >
+                                    Hidden
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="display-section display-row">
+                            <div class="display-label mb-0">Score Theme</div>
+                            <div class="segmented-group compact">
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: setting.scoreColor === "light" }'
+                                    @click='setScoreColor("light")'
+                                >
+                                    Light
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: setting.scoreColor === "dark" }'
+                                    @click='setScoreColor("dark")'
+                                >
+                                    Dark
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="display-section display-row">
+                            <div class="display-label mb-0">Cursor Mode</div>
+                            <div class="segmented-group compact">
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class="{ active: !animatedCursor }"
+                                    @click='setCursorMode("snap")'
+                                >
+                                    Snap
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class="{ active: animatedCursor }"
+                                    @click='setCursorMode("smooth")'
+                                >
+                                    Smooth
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="display-section">
+                            <div class="d-flex align-items-center justify-content-between mb-1">
+                                <span class="display-label mb-0">Visual Sync Offset</span>
+                                <span class="sync-offset-val">
+                                    {{ (setting.visualSyncOffsetMs || 0) > 0 ? "+" : "" }}{{ setting.visualSyncOffsetMs || 0 }} ms
+                                    <button
+                                        type="button"
+                                        v-if="(setting.visualSyncOffsetMs || 0) !== 0"
+                                        class="reset-offset-btn"
+                                        @click="setVisualSyncOffset(0)"
+                                        title="Reset offset to 0 ms"
+                                    >
+                                        Reset
+                                    </button>
+                                </span>
+                            </div>
+                            <input
+                                type="range"
+                                class="form-range sync-slider"
+                                min="-150"
+                                max="150"
+                                step="5"
+                                :value="setting.visualSyncOffsetMs || 0"
+                                @input="setVisualSyncOffset($event.target.value)"
+                            />
+                            <div class="d-flex justify-content-between display-hint">
+                                <span>-150ms (earlier)</span>
+                                <span>0</span>
+                                <span>+150ms (later)</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </Transition>
+
+            <!-- USE v-show, because youtube player is not vue -->
             <div v-show='currentAudio.startsWith("youtube-") || currentAudio.startsWith("audio-")' class="player-container">
                 <!-- Simple sync edit -->
-                <div class="sync-offset ps-3 pe-3 p-2" v-if='syncMethod === "simple" && isLoggedIn && setting.showSyncOffset'>
-                    Sync Offset: <input type="number" class="form-control" min="-100000" max="100000" step="0.1" v-model="simpleSyncSecond" /> s
+                <div class="sync-offset" v-if='syncMethod === "simple" && isLoggedIn && setting.showSyncOffset'>
+                    <span class="sync-offset-label">Sync Offset</span>
+                    <input
+                        type="number"
+                        class="sync-offset-input"
+                        min="-100000"
+                        max="100000"
+                        step="0.1"
+                        v-model="simpleSyncSecond"
+                    />
+                    <span class="sync-offset-unit">s</span>
                 </div>
 
                 <!-- Youtube Player -->
-                <div v-show='currentAudio.startsWith("youtube-")'>
+                <div v-show='currentAudio.startsWith("youtube-")' class="yt-frame-wrap">
                     <div ref="youtube" class="player"></div>
                 </div>
 
@@ -2346,26 +2674,117 @@ export default defineComponent({
 </template>
 
 <style scoped lang="scss">
-@import "../styles/vars.scss";
-
-$toolbar-height: 60px;
+$toolbar-height: 58px;
 $youtube-height: 200px;
 
-// Light Score
+.tab-page {
+    max-width: 1480px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 14px 20px calc(#{$toolbar-height} + 28px);
+    color: var(--text-primary);
+}
 
-.main {
-    width: 95%;
-    color: #d6d6d6;
-    margin: 0 auto $toolbar-height auto;
+// ============================================================
+// Compact Song Header
+// ============================================================
+.song-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
+    padding: 0 4px;
+}
 
-    &.light {
-        background-color: #f1f1f1;
-        padding-top: 30px;
+.song-meta {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    min-width: 0;
+}
 
-        h1,
-        h2 {
-            color: #333;
-        }
+.song-title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    color: var(--text-primary);
+    word-break: break-word;
+}
+
+.song-divider {
+    color: var(--text-muted);
+    font-weight: 400;
+}
+
+.song-artist {
+    margin: 0;
+    font-size: 0.96rem;
+    font-weight: 450;
+    color: var(--text-secondary);
+    line-height: 1.25;
+}
+
+.key-signature {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: var(--radius-pill);
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    vertical-align: middle;
+}
+
+.song-actions {
+    flex-shrink: 0;
+}
+
+.header-edit-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+    &:hover {
+        background-color: var(--bg-subtle);
+        border-color: var(--border-strong);
+        color: var(--text-primary);
+    }
+}
+
+// ============================================================
+// Score Sheet Canvas
+// ============================================================
+.score-surface {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 18px 14px 28px;
+    box-shadow: var(--shadow-sm);
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.tab-page.light {
+    .score-surface {
+        background-color: #ffffff;
+        border-color: rgba(15, 23, 42, 0.12);
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.16);
     }
 }
 
@@ -2374,289 +2793,501 @@ $youtube-height: 200px;
     height: $youtube-height !important;
 }
 
+// ============================================================
+// Bottom Transport Dock
+// ============================================================
 .toolbar {
-    backdrop-filter: blur(10px);
-    border-bottom: 1px solid #3c3b40;
     position: fixed;
     bottom: 0;
     left: 0;
-    width: 100%;
+    right: 0;
     z-index: 1000;
-
-    .light & {
-        background-color: rgba(33, 37, 41, 0.8);
-    }
+    background-color: var(--dock-bg);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-top: 1px solid var(--border-subtle);
+    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.22);
 
     &.auto-hide {
-        transition: transform 0.3s;
-        transform: translateY(calc(100% - 5px));
+        transition: transform 0.25s ease;
+        transform: translateY(calc(100% - 6px));
 
-        &:hover {
+        &:hover,
+        &:focus-within {
             transform: translateY(0);
         }
     }
+}
 
-    // Allow horizontal scroll on narrow / half-screen viewports so controls never clip
-    .scroll {
-        padding: 8px 12px;
-        display: flex;
-        align-items: center;
-        flex-grow: 4;
-        column-gap: 8px;
-        overflow-x: auto;
-        overflow-y: hidden;
-        scrollbar-width: thin;
+.dock-inner {
+    height: $toolbar-height;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
 
-        > * {
-            flex-shrink: 0;
-        }
-
-        .btn-edit {
-            margin-left: auto;
-            text-align: right;
-        }
-
-        .button,
-        .btn {
-            height: 40px;
-            white-space: nowrap;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 4px;
-            padding: 0 11px;
-            font-size: 0.9rem;
-        }
-
-        .track-selector .button {
-            max-width: 180px;
-
-            span {
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-            }
-        }
-
-        .btn-secondary {
-            &.active {
-                //background-color: lighten($primary, 10%);
-            }
-        }
-
-        .close {
-            cursor: pointer;
-            &:hover {
-                color: white;
-            }
-        }
+    &::-webkit-scrollbar {
+        display: none;
     }
 
-    .player-container {
-        position: absolute;
-        bottom: 100%;
-        right: 0;
-        display: flex;
-
-        // align bottom
-        align-items: flex-end;
-
-        white-space: nowrap;
-
-        .player {
-            height: 180px;
-        }
-
-        .sync-offset {
-            color: white;
-            display: flex;
-            align-items: center;
-            background-color: $dark1;
-
-            input {
-                margin: 0 5px;
-                background-color: #32393e;
-                border: 1px solid #555b60;
-                color: white;
-            }
-        }
+    > * {
+        flex-shrink: 0;
     }
 }
 
-.youtube {
-    margin-top: 20px;
+.dock-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
 }
 
-h1 {
-    text-align: center;
-    font-size: 45px;
-    font-weight: 300;
-    line-height: 45px;
-    word-break: break-word;
+.dock-divider {
+    width: 1px;
+    height: 22px;
+    background-color: var(--border-strong);
+    flex-shrink: 0;
 }
 
-h2 {
-    text-align: center;
-    margin-bottom: 0;
-}
+.dock-btn {
+    height: 36px;
+    padding: 0 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-subtle);
+    color: var(--text-primary);
+    font-size: 0.84rem;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
 
-$color: #32393e;
-$padding: 20px;
+    &:hover:not(:disabled) {
+        background-color: var(--bg-elevated);
+        border-color: var(--border-strong);
+    }
 
-.selector {
-    .button {
-        cursor: pointer;
-        padding: 10px 15px;
-        border-radius: 3px;
-        background-color: $color;
-        user-select: none;
-        transition: background-color 0.2s;
-        white-space: nowrap;
+    &:active:not(:disabled) {
+        transform: translateY(0.5px);
+    }
 
-        &:hover {
-            background-color: lighten($color, 10%);
-        }
+    &:disabled,
+    &.disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+    }
+
+    .dock-icon {
+        font-size: 0.82rem;
+    }
+
+    .dock-caret {
+        font-size: 0.68rem;
+        opacity: 0.65;
+        margin-left: 1px;
     }
 }
 
-.list {
-    position: absolute;
-    background-color: $color;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-    backdrop-filter: blur(10px);
-    border-radius: 3px;
-    bottom: $toolbar-height;
-    left: 15px;
-    min-width: 400px;
-    overflow: scroll;
-    max-height: calc(100vh - 90px);
+.dock-play {
+    padding: 0 16px;
+    border-radius: var(--radius-pill);
+    background-color: var(--accent);
+    border-color: transparent;
+    color: #fff;
+    font-weight: 600;
+    box-shadow: 0 2px 10px rgba(99, 102, 241, 0.32);
 
-    // TODO: No matter how big it is, the tab cursor (z-index: 1000) is always on top of it for unknown reason.
-    z-index: 1;
-
-    .list-header {
-        position: sticky;
-        top: 0;
-        background-color: $color;
-        border-bottom: 1px solid darken($color, 5%);
+    &:hover:not(:disabled) {
+        background-color: var(--accent-hover);
+        border-color: transparent;
+        color: #fff;
     }
 
-    .item {
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        border-bottom: 1px solid darken($color, 5%);
+    &.active {
+        background-color: var(--accent-hover);
+    }
+}
 
-        &.active {
-            background-color: lighten($color, 8%);
-        }
+.dock-restart {
+    background-color: var(--warning-soft);
+    border-color: rgba(245, 158, 11, 0.4);
+    color: var(--warning);
 
-        .name {
-            flex-grow: 1;
-            font-weight: bold;
-            padding: $padding;
-            height: 100%;
-            border-right: 1px solid darken($color, 5%);
+    &:hover:not(:disabled) {
+        background-color: rgba(245, 158, 11, 0.25);
+        border-color: rgba(245, 158, 11, 0.55);
+    }
+}
 
-            &:hover {
-                background-color: lighten($color, 2%);
-            }
+.dock-toggle {
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
+
+    &:hover:not(:disabled) {
+        background-color: var(--bg-hover);
+        border-color: var(--border-subtle);
+        color: var(--text-primary);
+    }
+
+    &.active {
+        background-color: var(--accent-soft);
+        border-color: var(--accent-border);
+        color: var(--text-primary);
+
+        .dock-icon {
+            color: var(--accent);
         }
     }
 }
 
-.track-list {
-    .track {
-        .list-button {
-            background-color: lighten($color, 10%);
-            border-right: 1px solid darken($color, 5%);
-            padding: $padding;
-            height: 100%;
+.dock-select {
+    &.active {
+        background-color: var(--accent-soft);
+        border-color: var(--accent-border);
+        color: var(--text-primary);
 
-            &:hover {
-                background-color: lighten($primary, 5%);
-            }
-
-            &.active {
-                background-color: lighten($primary, 8%);
-            }
+        .dock-icon {
+            color: var(--accent);
         }
     }
-}
-
-.audio-selector {
-    position: relative;
 }
 
 .track-selector {
-    position: relative;
-}
-
-.select-percentage {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 0.9rem;
-    white-space: nowrap;
-
-    input {
-        width: 68px;
-        min-width: 62px;
-        height: 40px;
-        padding: 0.25rem 0.45rem;
-        border: 0;
+    .track-name {
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 }
 
+// Speed pill
+.speed-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 9px;
+    gap: 5px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+
+    &:focus-within {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+
+    .speed-prefix {
+        font-weight: 500;
+        color: var(--text-muted);
+    }
+
+    .speed-input {
+        width: 48px;
+        background: transparent;
+        border: none;
+        outline: none;
+        color: var(--text-primary);
+        font-weight: 600;
+        font-size: 0.84rem;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        padding: 0;
+        -moz-appearance: textfield;
+
+        &::-webkit-outer-spin-button,
+        &::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+    }
+
+    .speed-unit {
+        color: var(--text-muted);
+        font-weight: 500;
+    }
+}
+
+// Zoom pill
 .zoom-control {
     display: inline-flex;
     align-items: center;
+    height: 36px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+
+    button {
+        height: 100%;
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        font-size: 0.8rem;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: background-color 0.15s ease, color 0.15s ease;
+
+        &:hover:not(:disabled) {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+        }
+    }
 
     .zoom-btn {
-        border-radius: 0;
-        padding: 0 9px !important;
-
-        &:first-child {
-            border-top-left-radius: 0.375rem;
-            border-bottom-left-radius: 0.375rem;
-        }
-
-        &:last-child {
-            border-top-right-radius: 0.375rem;
-            border-bottom-right-radius: 0.375rem;
-        }
+        width: 28px;
     }
 
     .zoom-value {
-        border-radius: 0;
-        min-width: 54px;
-        padding: 0 6px !important;
-        border-left: 1px solid rgba(255, 255, 255, 0.15);
-        border-right: 1px solid rgba(255, 255, 255, 0.15);
+        min-width: 48px;
+        padding: 0 6px;
+        font-weight: 600;
+        color: var(--text-primary);
         font-variant-numeric: tabular-nums;
+        border-left: 1px solid var(--border-subtle);
+        border-right: 1px solid var(--border-subtle);
     }
 }
 
-.display-selector {
-    position: relative;
+// ============================================================
+// Floating Popover Cards (Tracks, Audio, Display)
+// ============================================================
+.popover-enter-active,
+.popover-leave-active {
+    transition: opacity 0.15s ease, transform 0.15s ease;
+}
 
-    .button.active {
-        background-color: lighten($color, 12%);
+.popover-enter-from,
+.popover-leave-to {
+    opacity: 0;
+    transform: translateY(6px);
+}
+
+.popover-card {
+    position: absolute;
+    bottom: calc(#{$toolbar-height} + 10px);
+    left: 16px;
+    min-width: 340px;
+    max-width: min(440px, calc(100vw - 32px));
+    max-height: calc(100vh - 120px);
+    display: flex;
+    flex-direction: column;
+    background-color: var(--popover-bg);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    color: var(--text-primary);
+    overflow: hidden;
+    z-index: 1010;
+}
+
+.list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+
+    .list-title {
+        font-size: 0.84rem;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+        color: var(--text-primary);
+    }
+
+    .popover-close {
+        width: 26px;
+        height: 26px;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        border: none;
+        color: var(--text-muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background-color 0.15s ease, color 0.15s ease;
+
+        &:hover {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
     }
 }
 
+.popover-body {
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.popover-footer {
+    padding: 10px 14px;
+    border-top: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface);
+
+    .popover-footer-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 0.82rem;
+        font-weight: 500;
+        color: var(--accent);
+
+        &:hover {
+            color: var(--accent-hover);
+        }
+    }
+}
+
+.list .item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+
+    &:last-child {
+        border-bottom: none;
+    }
+
+    &:hover {
+        background-color: var(--bg-hover);
+    }
+
+    &.active {
+        background-color: var(--accent-soft);
+    }
+
+    .name {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.86rem;
+        font-weight: 500;
+        color: var(--text-primary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .active-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background-color: var(--accent);
+        flex-shrink: 0;
+    }
+}
+
+.track-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+
+    .mini-pill {
+        width: 26px;
+        height: 24px;
+        border-radius: 5px;
+        border: 1px solid var(--border-strong);
+        background-color: var(--bg-subtle);
+        color: var(--text-secondary);
+        font-size: 0.72rem;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+
+        &:hover {
+            color: var(--text-primary);
+            border-color: var(--accent-border);
+        }
+
+        &.solo.active {
+            background-color: var(--warning);
+            border-color: var(--warning);
+            color: #111;
+        }
+
+        &.mute.active {
+            background-color: var(--danger);
+            border-color: var(--danger);
+            color: #fff;
+        }
+    }
+
+    .vol-wrap {
+        display: inline-flex;
+        align-items: center;
+        height: 24px;
+        padding: 0 6px;
+        border-radius: 5px;
+        background-color: var(--bg-app);
+        border: 1px solid var(--border-subtle);
+        font-size: 0.75rem;
+        color: var(--text-muted);
+    }
+
+    .vol-input {
+        width: 36px;
+        background: transparent;
+        border: none;
+        outline: none;
+        color: var(--text-primary);
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        padding: 0;
+        -moz-appearance: textfield;
+
+        &::-webkit-outer-spin-button,
+        &::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+    }
+
+    .vol-unit {
+        margin-left: 2px;
+    }
+}
+
+// ============================================================
+// Display & Sync Popover
+// ============================================================
 .display-menu {
     left: auto;
-    right: 15px;
-    min-width: 320px;
-    max-width: min(360px, calc(100vw - 30px));
-    overflow-x: hidden;
-    overflow-y: auto;
-    color: #e6e6e6;
+    right: 16px;
+    min-width: 332px;
+    max-width: min(370px, calc(100vw - 32px));
 
     .display-section {
-        padding: 10px 14px;
-        border-bottom: 1px solid darken($color, 5%);
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--border-subtle);
 
         &:last-child {
             border-bottom: none;
@@ -2667,141 +3298,292 @@ $padding: 20px;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
+        gap: 12px;
     }
 
     .display-label {
-        font-size: 0.85rem;
+        font-size: 0.8rem;
         font-weight: 600;
-        margin-bottom: 6px;
-        color: #f0f0f0;
+        margin-bottom: 7px;
+        color: var(--text-primary);
     }
 
     .display-hint {
         font-size: 0.72rem;
-        color: #9ca3af;
+        color: var(--text-muted);
     }
 
-    .display-btn-group {
+    .segmented-group {
         display: flex;
         flex-wrap: wrap;
-        gap: 6px;
+        gap: 3px;
+        padding: 3px;
+        background-color: var(--bg-app);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+
+        &.compact {
+            flex-wrap: nowrap;
+        }
     }
 
     .display-chip {
-        background-color: lighten($color, 8%);
-        color: #e6e6e6;
-        border: 1px solid lighten($color, 16%);
-        border-radius: 4px;
-        padding: 4px 10px;
-        font-size: 0.82rem;
+        flex: 1 1 auto;
+        background: transparent;
+        color: var(--text-secondary);
+        border: none;
+        border-radius: 5px;
+        padding: 5px 9px;
+        font-size: 0.78rem;
+        font-weight: 500;
         cursor: pointer;
-        transition: background-color 0.15s, border-color 0.15s;
+        white-space: nowrap;
+        transition: background-color 0.14s ease, color 0.14s ease;
 
         &:hover {
-            background-color: lighten($color, 14%);
+            color: var(--text-primary);
+            background-color: var(--bg-hover);
         }
 
         &.active {
-            background-color: $primary;
-            border-color: lighten($primary, 10%);
+            background-color: var(--accent);
             color: #fff;
             font-weight: 600;
+            box-shadow: var(--shadow-sm);
+        }
+    }
+
+    .toggle-switch {
+        position: relative;
+        width: 38px;
+        height: 22px;
+        border-radius: var(--radius-pill);
+        border: 1px solid var(--border-strong);
+        background-color: var(--bg-subtle);
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 0.18s ease, border-color 0.18s ease;
+
+        .toggle-thumb {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background-color: var(--text-secondary);
+            transition: transform 0.18s ease, background-color 0.18s ease;
+        }
+
+        &.active {
+            background-color: var(--accent);
+            border-color: var(--accent);
+
+            .toggle-thumb {
+                transform: translateX(16px);
+                background-color: #fff;
+            }
         }
     }
 
     .sync-offset-val {
-        font-size: 0.82rem;
+        font-size: 0.8rem;
+        font-weight: 600;
         font-variant-numeric: tabular-nums;
-        color: #e6e6e6;
+        color: var(--text-primary);
         display: inline-flex;
         align-items: center;
         gap: 6px;
     }
 
     .reset-offset-btn {
-        background: transparent;
-        border: 1px solid lighten($color, 20%);
-        color: #cbd5e1;
-        border-radius: 3px;
-        font-size: 0.72rem;
+        background-color: var(--bg-subtle);
+        border: 1px solid var(--border-strong);
+        color: var(--text-secondary);
+        border-radius: 4px;
+        font-size: 0.7rem;
+        font-weight: 500;
         padding: 1px 6px;
         cursor: pointer;
 
         &:hover {
-            background-color: lighten($color, 12%);
-            color: #fff;
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
         }
     }
 
     .sync-slider {
-        margin: 4px 0 2px;
+        margin: 5px 0 2px;
+        accent-color: var(--accent);
     }
 }
 
-@media (max-width: 1024px) {
-    .toolbar .scroll {
-        padding: 6px 10px;
-        column-gap: 6px;
+// ============================================================
+// Floating YouTube / External Audio Player & Sync Offset
+// ============================================================
+.player-container {
+    position: absolute;
+    bottom: 100%;
+    right: 16px;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding-bottom: 8px;
+    white-space: nowrap;
 
-        .button,
-        .btn {
-            height: 36px;
-            padding: 0 8px;
-            font-size: 0.84rem;
+    .yt-frame-wrap {
+        border-radius: var(--radius-md);
+        overflow: hidden;
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-lg);
+        background: #000;
+    }
+
+    .player {
+        height: 180px;
+        display: block;
+    }
+
+    .sync-offset {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 11px;
+        border-radius: var(--radius-md);
+        background-color: var(--popover-bg);
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-md);
+        color: var(--text-secondary);
+        font-size: 0.8rem;
+
+        .sync-offset-label {
+            font-weight: 500;
         }
 
-        .track-selector .button {
-            max-width: 135px;
-        }
+        .sync-offset-input {
+            width: 68px;
+            height: 28px;
+            padding: 0 7px;
+            border-radius: 5px;
+            background-color: var(--bg-app);
+            border: 1px solid var(--border-strong);
+            color: var(--text-primary);
+            font-variant-numeric: tabular-nums;
+            font-size: 0.82rem;
+            outline: none;
 
-        .select-percentage {
-            font-size: 0.84rem;
-
-            input {
-                width: 58px;
-                min-width: 54px;
-                height: 36px;
+            &:focus {
+                border-color: var(--accent);
             }
+        }
+
+        .sync-offset-unit {
+            color: var(--text-muted);
+        }
+    }
+}
+
+// ============================================================
+// Responsive Breakpoints (720px, 850px, 960px, 1280px, 1440px)
+// ============================================================
+@media (max-width: 1120px) {
+    .dock-inner {
+        padding: 0 12px;
+        gap: 8px;
+    }
+
+    .compact-hide {
+        display: none;
+    }
+
+    .dock-toggle {
+        width: 34px;
+        padding: 0;
+    }
+
+    .track-selector .track-name {
+        max-width: 135px;
+    }
+}
+
+@media (max-width: 820px) {
+    .tab-page {
+        padding: 10px 12px calc(#{$toolbar-height} + 24px);
+    }
+
+    .dock-inner {
+        justify-content: flex-start;
+        padding: 0 10px;
+        gap: 6px;
+    }
+
+    .narrow-hide {
+        display: none;
+    }
+
+    .dock-divider {
+        height: 18px;
+    }
+
+    .dock-btn {
+        height: 34px;
+        padding: 0 9px;
+        font-size: 0.82rem;
+    }
+
+    .dock-play {
+        padding: 0 13px;
+    }
+
+    .track-selector .track-name {
+        max-width: 110px;
+    }
+
+    .speed-pill {
+        height: 34px;
+        padding: 0 7px;
+
+        .speed-input {
+            width: 42px;
+        }
+    }
+
+    .zoom-control {
+        height: 34px;
+
+        .zoom-btn {
+            width: 26px;
+        }
+
+        .zoom-value {
+            min-width: 42px;
         }
     }
 }
 
 .mobile {
-    h1 {
-        font-size: 20px;
+    .song-title {
+        font-size: 1.05rem;
     }
 
-    h2 {
-        font-size: 16px;
+    .song-artist {
+        font-size: 0.86rem;
     }
 
-    .list {
-        width: 100%;
-        left: 0;
+    .header-edit-btn .edit-label {
+        display: none;
     }
 
-    .toolbar {
-        .scroll {
-            overflow-x: scroll;
-        }
-
-        .player-container {
-            .sync-offset {
-                display: none;
-            }
-        }
+    .popover-card {
+        left: 8px;
+        right: 8px;
+        min-width: 0;
+        max-width: none;
     }
 
-    .speed {
-        input {
-            width: 100px;
-        }
+    .player-container .sync-offset {
+        display: none;
     }
-}
-
-.key-signature {
-    position: absolute;
-    margin-left: 30px;
 }
 </style>

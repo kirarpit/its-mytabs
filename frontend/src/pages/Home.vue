@@ -142,174 +142,406 @@ export default defineComponent({
 </script>
 
 <template>
-    <div class="container-fluid home-container">
-        <div class="row" v-if="ready">
-            <!-- Column 1: Tab List with search -->
-            <div class="col-md-12 col-lg-4 order-3 order-lg-0 home-col-tablist">
-                <div class="search-section mb-3 pe-3 ps-3">
-                    <div class="input-group">
-                        <span class="input-group-text">
-                            <font-awesome-icon icon="magnifying-glass" />
-                        </span>
+    <div class="home-page" v-if="ready">
+        <!-- Page Header -->
+        <div class="library-header">
+            <div class="library-title-group">
+                <h1 class="library-title">Library</h1>
+                <span class="count-badge">{{ tabList.length }}</span>
+            </div>
 
-                        <input
-                            type="text"
-                            class="form-control search-input"
-                            v-model="searchQuery"
-                            placeholder="Search by title or artist..."
-                            ref="searchInput"
-                            aria-label="Search tabs"
-                        />
-
-                        <button
-                            class="input-group-text bg-transparent border-0 cursor-pointer"
-                            type="button"
-                            @click='searchQuery = ""'
-                            v-if="searchQuery"
-                            aria-label="Clear search"
-                        >
-                            ✕
-                        </button>
-                    </div>
+            <div class="library-actions">
+                <div class="search-box">
+                    <font-awesome-icon icon="magnifying-glass" class="search-icon" />
+                    <input
+                        type="text"
+                        class="search-input"
+                        v-model="searchQuery"
+                        placeholder="Search by title or artist..."
+                        ref="searchInput"
+                        aria-label="Search tabs"
+                    />
+                    <button
+                        v-if="searchQuery"
+                        type="button"
+                        class="search-clear"
+                        @click='searchQuery = ""'
+                        aria-label="Clear search"
+                    >
+                        <font-awesome-icon icon="xmark" />
+                    </button>
                 </div>
 
-                <div class="mb-2 ms-3">
-                    Total Tabs: {{ tabList.length }}
-                    <span v-if="searchQuery" class="text-muted">
-                        ({{ filteredTabList.length }} shown)
+                <router-link to="/new-tab" class="btn btn-primary add-tab-btn">
+                    <font-awesome-icon :icon='["fas", "plus"]' />
+                    <span>Add Tab</span>
+                </router-link>
+            </div>
+        </div>
+
+        <!-- 3-Column Library Grid -->
+        <div class="library-grid">
+            <!-- Column 1: All Tabs -->
+            <section class="library-panel main-panel home-col-tablist">
+                <div class="panel-header">
+                    <h2 class="panel-title">All Tabs</h2>
+                    <span class="panel-meta">
+                        <template v-if="searchQuery">
+                            {{ filteredTabList.length }} of {{ tabList.length }}
+                        </template>
+                        <template v-else>
+                            {{ tabList.length }} {{ tabList.length === 1 ? "tab" : "tabs" }}
+                        </template>
                     </span>
                 </div>
 
-                <template v-if="this.setting.groupByArtist && groupedTabs">
-                    <div v-for="group in groupedTabs" :key="group.displayName" class="mb-4 ms-3">
-                        <h4>{{ group.displayName }}</h4>
+                <div class="panel-body">
+                    <template v-if="this.setting.groupByArtist && groupedTabs.length > 0">
+                        <div v-for="group in groupedTabs" :key="group.displayName" class="artist-group">
+                            <div class="artist-header">
+                                <span class="artist-name">{{ group.displayName }}</span>
+                                <span class="artist-count">{{ group.tabs.length }}</span>
+                            </div>
 
+                            <TabItem
+                                v-for="tab in group.tabs"
+                                :key="tab.id"
+                                :tab="tab"
+                                :show-artist="false"
+                                @delete="deleteTab"
+                                @favToggled="handleFavToggled"
+                            />
+                        </div>
+                    </template>
+
+                    <template v-else-if="filteredTabList.length > 0">
                         <TabItem
-                            v-for="tab in group.tabs"
+                            v-for="tab in filteredTabList"
                             :key="tab.id"
                             :tab="tab"
-                            :show-artist="false"
+                            :show-artist="true"
                             @delete="deleteTab"
                             @favToggled="handleFavToggled"
                         />
-                    </div>
-                </template>
+                    </template>
 
-                <template v-else>
+                    <div v-else-if="searchQuery" class="empty-state">
+                        <p class="empty-title">No tabs matching "{{ searchQuery }}"</p>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @click='searchQuery = ""'>
+                            Clear search
+                        </button>
+                    </div>
+
+                    <div v-else class="empty-state">
+                        <font-awesome-icon :icon='["fas", "music"]' class="empty-icon" />
+                        <p class="empty-title">Your library is empty</p>
+                        <router-link to="/new-tab" class="btn btn-sm btn-primary">
+                            <font-awesome-icon :icon='["fas", "plus"]' class="me-1" />
+                            Upload your first tab
+                        </router-link>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Column 2: Recent Tabs -->
+            <section class="library-panel side-panel">
+                <div class="panel-header">
+                    <h2 class="panel-title">Recent</h2>
+                    <span class="panel-meta">{{ recentTabs.length }}</span>
+                </div>
+
+                <div class="panel-body">
+                    <div v-if="recentTabs.length === 0" class="empty-state compact">
+                        <p class="empty-title">No recently played tabs</p>
+                    </div>
+
                     <TabItem
-                        v-for="tab in filteredTabList"
-                        :key="tab.id"
+                        v-for="tab in recentTabs"
+                        :key="`recent-${tab.id}`"
                         :tab="tab"
                         :show-artist="true"
                         @delete="deleteTab"
                         @favToggled="handleFavToggled"
                     />
-                </template>
-
-                <div
-                    v-if="filteredTabList.length === 0 && searchQuery"
-                    class="empty-state text-center py-5 mb-4 fs-5"
-                >
-                    <p class="text-muted">No tabs found for "{{ searchQuery }}"</p>
-
-                    <button class="btn btn-sm btn-outline-secondary" @click='searchQuery = ""'>
-                        Clear search
-                    </button>
                 </div>
-            </div>
+            </section>
 
-            <!-- Column 2: Recent Tabs -->
-            <div class="col-md-12 col-lg-4 order-1 order-lg-0 box box-left">
-                <div class="ms-3 mb-2">
-                    <h4>Recent Tabs</h4>
+            <!-- Column 3: Favorite Tabs -->
+            <section class="library-panel side-panel">
+                <div class="panel-header">
+                    <h2 class="panel-title">Favorites</h2>
+                    <span class="panel-meta">{{ favoritedTabs.length }}</span>
                 </div>
 
-                <div v-if="recentTabs.length === 0" class="empty-msg">
-                    No Recent Tabs
+                <div class="panel-body">
+                    <div v-if="favoritedTabs.length === 0" class="empty-state compact">
+                        <p class="empty-title">Star tabs to pin them here</p>
+                    </div>
+
+                    <TabItem
+                        v-for="tab in favoritedTabs"
+                        :key="`fav-${tab.id}`"
+                        :tab="tab"
+                        :show-artist="true"
+                        @delete="deleteTab"
+                        @favToggled="handleFavToggled"
+                    />
                 </div>
-
-                <TabItem
-                    v-for="tab in recentTabs"
-                    :key="`recent-${tab.id}`"
-                    :tab="tab"
-                    :show-artist="true"
-                    @delete="deleteTab"
-                    @favToggled="handleFavToggled"
-                />
-            </div>
-
-            <!-- Column 3: Fav Tabs -->
-            <div class="col-md-12 col-lg-4 order-2 order-lg-0 box box-right">
-                <div class="ms-3 mb-2">
-                    <h4>Favorite Tabs</h4>
-                </div>
-
-                <div v-if="favoritedTabs.length === 0" class="empty-msg">
-                    No Favorite Tabs
-                </div>
-
-                <TabItem
-                    v-for="tab in favoritedTabs"
-                    :key="`fav-${tab.id}`"
-                    :tab="tab"
-                    :show-artist="true"
-                    @delete="deleteTab"
-                    @favToggled="handleFavToggled"
-                />
-            </div>
+            </section>
         </div>
     </div>
 </template>
 
 <style scoped lang="scss">
-@import "../styles/vars.scss";
+.home-page {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 24px 24px 40px;
+}
+
+.library-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 22px;
+}
+
+.library-title-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.library-title {
+    margin: 0;
+    font-size: 1.45rem;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+}
+
+.count-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.library-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    justify-content: flex-end;
+    min-width: 260px;
+}
+
+.search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    max-width: 340px;
+
+    .search-icon {
+        position: absolute;
+        left: 12px;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+        pointer-events: none;
+    }
+
+    .search-input {
+        width: 100%;
+        height: 36px;
+        padding: 0 32px 0 34px;
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-strong);
+        color: var(--text-primary);
+        font-size: 0.88rem;
+        outline: none;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+        &::placeholder {
+            color: var(--text-muted);
+        }
+
+        &:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-soft);
+        }
+    }
+
+    .search-clear {
+        position: absolute;
+        right: 6px;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        border: none;
+        background: transparent;
+        color: var(--text-muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.78rem;
+        cursor: pointer;
+
+        &:hover {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+    }
+}
+
+.add-tab-btn {
+    height: 36px;
+    padding: 0 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+}
+
+.library-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+}
+
+.library-panel {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.side-panel {
+    position: sticky;
+    top: 20px;
+    max-height: calc(100vh - 130px);
+}
+
+.panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+}
+
+.panel-title {
+    margin: 0;
+    font-size: 0.84rem;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+}
+
+.panel-meta {
+    font-size: 0.76rem;
+    font-weight: 500;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.panel-body {
+    padding: 8px;
+    overflow-y: auto;
+}
 
 .artist-group {
-    h3 {
-        margin-bottom: 8px;
-        margin-top: 20px;
+    margin-bottom: 14px;
+
+    &:last-child {
+        margin-bottom: 0;
     }
 }
 
-h4 {
-    color: $color2-dark;
-}
+.artist-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px 4px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--border-subtle);
 
-.box {
-    background-color: rgba(0, 0, 0, 0.16);
-    padding: 25px;
-
-    // Not Mobile
-    .desktop & {
-        position: sticky;
-        top: 20px;
-        align-self: flex-start;
-        height: calc(100vh - 160px);
-        overflow-y: auto;
-
-        &.box-left {
-            border-radius: 25px 0 0 25px;
-            border-right: 1px solid rgba(255, 255, 255, 0.04);
-        }
-
-        &.box-right {
-            border-radius: 0 25px 25px 0;
-        }
+    .artist-name {
+        font-size: 0.78rem;
+        font-weight: 650;
+        color: var(--text-secondary);
+        letter-spacing: 0.01em;
     }
 
-    .mobile & {
-        margin-bottom: 25px;
+    .artist-count {
+        font-size: 0.72rem;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
     }
 }
 
-.empty-msg {
+.empty-state {
+    padding: 40px 16px;
     text-align: center;
-    color: $color2-dark;
-    font-size: 1.1rem;
-    margin-top: 20px;
+    color: var(--text-muted);
+
+    &.compact {
+        padding: 28px 16px;
+    }
+
+    .empty-icon {
+        font-size: 1.5rem;
+        opacity: 0.35;
+        margin-bottom: 10px;
+    }
+
+    .empty-title {
+        margin: 0 0 12px;
+        font-size: 0.88rem;
+        color: var(--text-muted);
+    }
 }
 
-.desktop .home-container {
-    padding-right: 26px;
+@media (max-width: 1024px) {
+    .library-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .side-panel {
+        position: static;
+        max-height: none;
+    }
+}
+
+@media (max-width: 640px) {
+    .home-page {
+        padding: 16px 12px 28px;
+    }
+
+    .library-actions {
+        width: 100%;
+    }
+
+    .search-box {
+        max-width: none;
+    }
 }
 </style>

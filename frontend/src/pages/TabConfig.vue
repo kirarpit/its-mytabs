@@ -574,274 +574,495 @@ export default defineComponent({
 </script>
 
 <template>
-    <div class="my-container container" v-if="!isLoading">
-        <div class="mt-4 mb-4">
-            <router-link :to="`/tab/${tab.id}`" class="btn btn-primary">
-                <font-awesome-icon :icon='["fas", "arrow-left"]' />
-                Back to Tab
-            </router-link>
+    <div class="tab-config-page" v-if="!isLoading">
+        <!-- Top Header Bar -->
+        <div class="config-header">
+            <div class="config-header-left">
+                <router-link :to="`/tab/${tab.id}`" class="btn btn-secondary btn-sm back-btn">
+                    <font-awesome-icon :icon='["fas", "arrow-left"]' />
+                    <span>Back to Tab</span>
+                </router-link>
+                <div class="config-title-wrap">
+                    <h1 class="config-title">{{ tab.title || "Untitled" }}</h1>
+                    <span v-if="tab.artist" class="config-artist">{{ tab.artist }}</span>
+                </div>
+            </div>
 
-            <button class="btn btn-secondary ms-2" @click.prevent="openFolder" v-if="showOpenButtons">
-                <font-awesome-icon :icon='["fas", "folder"]' />
-                Open Folder
-            </button>
-
-            <button class="btn btn-secondary ms-2" @click.prevent="openExternal" v-if="showOpenButtons">
-                <font-awesome-icon :icon='["fas", "file"]' />
-                Edit with External Tool...
-            </button>
-
-            <div class="mt-3">
-                Editing: {{ tab.artist }} - {{ tab.title }}
+            <div class="config-header-actions" v-if="showOpenButtons">
+                <button type="button" class="btn btn-secondary btn-sm" @click.prevent="openFolder">
+                    <font-awesome-icon :icon='["fas", "folder"]' class="me-1" />
+                    Open Folder
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" @click.prevent="openExternal">
+                    <font-awesome-icon :icon='["fas", "file"]' class="me-1" />
+                    Edit Externally...
+                </button>
             </div>
         </div>
 
-        <div class="menu">
-            <div class="btn-group" role="group">
-                <router-link :to="`/tab/${tab.id}/edit/info`" class="btn btn-secondary">Info</router-link>
-                <router-link :to="`/tab/${tab.id}/edit/audio`" class="btn btn-secondary">Youtube & Audio files</router-link>
-                <router-link :to="`/tab/${tab.id}/edit/tab-file`" class="btn btn-secondary">Tab file</router-link>
-            </div>
-        </div>
+        <!-- Segmented Sub-Navigation -->
+        <nav class="config-tabs" aria-label="Tab settings sections">
+            <router-link :to="`/tab/${tab.id}/edit/info`" class="config-tab">Info</router-link>
+            <router-link :to="`/tab/${tab.id}/edit/audio`" class="config-tab">YouTube &amp; Audio</router-link>
+            <router-link :to="`/tab/${tab.id}/edit/tab-file`" class="config-tab">Tab File</router-link>
+        </nav>
 
         <!-- Info Page -->
-        <div v-if='this.page === "info"'>
-            <h2 class="mt-4 mb-4">Info</h2>
-            <form>
-                <!-- Tab Name -->
+        <section v-if='this.page === "info"' class="surface-card config-card">
+            <div class="card-header-block">
+                <h2>Tab Information</h2>
+                <p>Update the title, artist metadata, and sharing visibility.</p>
+            </div>
+
+            <form class="card-body-block">
                 <div class="mb-3">
                     <label for="tabName" class="form-label">Name</label>
-                    <input type="text" class="form-control" id="tabName" v-model="tab.title">
+                    <input type="text" class="form-control" id="tabName" v-model="tab.title" />
                 </div>
 
-                <!-- Artist -->
                 <div class="mb-3">
                     <label for="tabArtist" class="form-label">Artist</label>
-                    <input type="text" class="form-control" id="tabArtist" v-model="tab.artist">
+                    <input type="text" class="form-control" id="tabArtist" v-model="tab.artist" />
                 </div>
 
-                <!-- Public (Dropdown) -->
-                <div class="mb-3">
-                    <label for="tabPublic" class="form-label">Share to public</label>
-                    <select class="form-control" id="tabPublic" v-model="tab.public">
+                <div class="mb-4">
+                    <label for="tabPublic" class="form-label">Visibility</label>
+                    <select class="form-select" id="tabPublic" v-model="tab.public">
                         <option :value="false">Private</option>
                         <option :value="true">Public</option>
                     </select>
                 </div>
 
-                <!-- Save -->
-                <button type="submit" class="btn btn-primary me-2" @click.prevent="submitInfo()">Save</button>
+                <button type="submit" class="btn btn-primary" @click.prevent="submitInfo()">Save Changes</button>
             </form>
-        </div>
+        </section>
 
         <!-- Audio Page -->
-        <div v-else-if='this.page === "audio"'>
-            <h3 class="mt-4 mb-2">Youtube</h3>
-
-            <!-- Show alert if using a local ip -->
-            <div class="alert alert-info mt-3" role="alert">
-                Tip: Youtube videos may not work on a private ip (such as 127.0.0.1). Please use <strong>localhost</strong> or other hostname.
-            </div>
-
-            <div class="mb-3">
-                <label for="basic-url" class="form-label">Youtube URL</label>
-                <div class="input-group">
-                    <input type="text" class="form-control" id="basic-url" placeholder="" v-model="youtubeURL">
-                    <button class="btn btn-primary" type="button" @click.prevent="addYoutube()">Add</button>
+        <div v-else-if='this.page === "audio"' class="config-stack">
+            <!-- YouTube Section -->
+            <section class="surface-card config-card">
+                <div class="card-header-block">
+                    <h2>YouTube Backing Tracks</h2>
+                    <p>Attach a YouTube video and sync its playback timing with your score.</p>
                 </div>
-            </div>
 
-            <div class="mb-4">
-                <!-- Youtube Item -->
-                <div v-for="video in youtubeList" :key="video.id" class="mb-3 pb-5 youtube-item">
-                    <iframe
-                        width="355"
-                        height="200"
-                        :src="`https://www.youtube.com/embed/${video.videoID}`"
-                        title="YouTube video player"
-                        frameborder="0"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                        allowfullscreen
-                    ></iframe>
-
-                    <div class="info">
-                        <div class="mb-3">
-                            <strong>Video ID:</strong> <a :href="`https://www.youtube.com/watch?v=${video.videoID}`" target="_blank">{{ video.videoID }}</a>
-                        </div>
-
-                        <SyncOptions
-                            :syncMethod="video.syncMethod"
-                            :simpleSync="video.simpleSync"
-                            :advancedSync="video.advancedSync"
-                            @update:syncMethod="video.syncMethod = $event"
-                            @update:simpleSync="video.simpleSync = $event"
-                            @update:advancedSync="video.advancedSync = $event"
-                        />
-
-                        <button class="btn btn-primary" @click.prevent="saveYoutube(video)">Save</button>
+                <div class="card-body-block">
+                    <div class="alert alert-info mb-3" role="alert">
+                        Tip: YouTube embeds may not play on a private IP (such as 127.0.0.1). Use <strong>localhost</strong> or a hostname.
                     </div>
 
-                    <div class="buttons">
-                        <div class="btn-group">
-                            <button class="btn btn-danger" @click="removeYoutube(video)">Remove</button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="mb-5">
-                <h3 class="mb-5">Audio files</h3>
-
-                <div class="mb-5">
-                    <div v-for="audio in audioList" class="audio-item mb-3 pb-3" :key="audio.id">
-                        <div>
-                            <div class="mb-2">
-                                <audio :src="getAudioURL(tabID, audio.filename)" controls></audio>
-                            </div>
-
-                            <a :href="getAudioURL(tabID, audio.filename)" target="_blank">{{ audio.filename }}</a>
-                        </div>
-                        <div class="info">
-                            <SyncOptions
-                                :syncMethod="audio.syncMethod"
-                                :simpleSync="audio.simpleSync"
-                                :advancedSync="audio.advancedSync"
-                                @update:syncMethod="audio.syncMethod = $event"
-                                @update:simpleSync="audio.simpleSync = $event"
-                                @update:advancedSync="audio.advancedSync = $event"
+                    <div class="mb-4">
+                        <label for="basic-url" class="form-label">YouTube URL</label>
+                        <div class="input-group">
+                            <input
+                                type="text"
+                                class="form-control"
+                                id="basic-url"
+                                placeholder="https://www.youtube.com/watch?v=..."
+                                v-model="youtubeURL"
                             />
-                            <div v-if="!isSeparatedStem(audio.filename)">
-                                <div class="btn-group mb-3">
-                                    <button
-                                        class="btn btn-outline-secondary"
-                                        @click.prevent="separateAudio(audio)"
-                                        :disabled="separateBusy"
-                                    >
-                                        Separate Bass/Drums/Guitar
-                                    </button>
-                                    <button
-                                        class="btn btn-outline-secondary"
-                                        @click.prevent="muteAudio(audio, 'bass')"
-                                        :disabled="separateBusy"
-                                    >
-                                        Mute Bass
-                                    </button>
-                                    <button
-                                        class="btn btn-outline-secondary"
-                                        @click.prevent="muteAudio(audio, 'guitar')"
-                                        :disabled="separateBusy"
-                                    >
-                                        Mute Guitar
-                                    </button>
-                                </div>
+                            <button class="btn btn-primary" type="button" @click.prevent="addYoutube()">Add</button>
+                        </div>
+                    </div>
 
-                                <div
-                                    v-if="separateBusy && separateJob && separateJob.filename === audio.filename"
-                                    class="mb-3 separate-progress"
-                                >
-                                    <div class="mb-1">
-                                        {{ separatePhaseLabel() }}<template v-if="typeof separateJob.overall === 'number'"> ({{ separatePercent() }}%)</template>
-                                    </div>
-                                    <div class="progress">
-                                        <div
-                                            class="progress-bar progress-bar-striped progress-bar-animated"
-                                            :style="{ width: separatePercent() + '%' }"
-                                        ></div>
-                                    </div>
-                                    <div class="text-muted small mt-1" v-if="separateJob.etaMs > 0">
-                                        Estimated time remaining: {{ formatEta(separateJob.etaMs) }}
-                                    </div>
+                    <div v-if="youtubeList.length > 0" class="media-list">
+                        <div v-for="video in youtubeList" :key="video.id" class="media-item youtube-item">
+                            <div class="media-preview">
+                                <iframe
+                                    width="320"
+                                    height="180"
+                                    :src="`https://www.youtube.com/embed/${video.videoID}`"
+                                    title="YouTube video player"
+                                    frameborder="0"
+                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                    allowfullscreen
+                                    class="yt-embed"
+                                ></iframe>
+                                <div class="media-caption">
+                                    Video ID:
+                                    <a :href="`https://www.youtube.com/watch?v=${video.videoID}`" target="_blank" rel="noopener">
+                                        {{ video.videoID }}
+                                    </a>
                                 </div>
                             </div>
-                            <button class="btn btn-primary" @click.prevent="saveAudio(audio)">Save</button>
-                        </div>
-                        <div class="buttons">
-                            <div class="btn-group">
-                                <button class="btn btn-danger" @click="removeAudio(audio)">Remove</button>
+
+                            <div class="info">
+                                <SyncOptions
+                                    :syncMethod="video.syncMethod"
+                                    :simpleSync="video.simpleSync"
+                                    :advancedSync="video.advancedSync"
+                                    @update:syncMethod="video.syncMethod = $event"
+                                    @update:simpleSync="video.simpleSync = $event"
+                                    @update:advancedSync="video.advancedSync = $event"
+                                />
+
+                                <div class="item-actions">
+                                    <button type="button" class="btn btn-primary btn-sm" @click.prevent="saveYoutube(video)">Save Sync</button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm" @click="removeYoutube(video)">Remove</button>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
+            </section>
 
-                <Vue3Dropzone
-                    ref="audioDropzone"
-                    v-model="audioFiles"
-                    :maxFileSize="100"
-                    @error="dropzoneError"
-                >
-                    <template #placeholder-img>&nbsp;
-                    </template>
-                    <template #title>
-                        Drop your audio file here
-                    </template>
-                    <template #description>
-                        Formats: mp3, ogg, flac (flac will be converted to ogg)
-                    </template>
-                </Vue3Dropzone>
+            <!-- Audio Files Section -->
+            <section class="surface-card config-card">
+                <div class="card-header-block">
+                    <h2>Audio Files</h2>
+                    <p>Upload local MP3, OGG, or FLAC tracks and optionally separate instrument stems.</p>
+                </div>
 
-                <button
-                    @click="uploadAudio"
-                    class="btn btn-primary w-100 mt-4"
-                    :disabled="isUploading"
-                >
-                    {{ isUploading ? "Uploading..." : "Upload" }}
-                </button>
-            </div>
+                <div class="card-body-block">
+                    <div v-if="audioList.length > 0" class="media-list mb-4">
+                        <div v-for="audio in audioList" class="media-item audio-item" :key="audio.id">
+                            <div class="media-preview">
+                                <audio :src="getAudioURL(tabID, audio.filename)" controls class="audio-player"></audio>
+                                <div class="media-caption">
+                                    <a :href="getAudioURL(tabID, audio.filename)" target="_blank" rel="noopener">{{ audio.filename }}</a>
+                                </div>
+                            </div>
+
+                            <div class="info">
+                                <SyncOptions
+                                    :syncMethod="audio.syncMethod"
+                                    :simpleSync="audio.simpleSync"
+                                    :advancedSync="audio.advancedSync"
+                                    @update:syncMethod="audio.syncMethod = $event"
+                                    @update:simpleSync="audio.simpleSync = $event"
+                                    @update:advancedSync="audio.advancedSync = $event"
+                                />
+
+                                <div v-if="!isSeparatedStem(audio.filename)" class="stem-tools">
+                                    <div class="stem-btn-row">
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm btn-outline-secondary"
+                                            @click.prevent="separateAudio(audio)"
+                                            :disabled="separateBusy"
+                                        >
+                                            Separate Bass/Drums/Guitar
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm btn-outline-secondary"
+                                            @click.prevent="muteAudio(audio, 'bass')"
+                                            :disabled="separateBusy"
+                                        >
+                                            Mute Bass
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm btn-outline-secondary"
+                                            @click.prevent="muteAudio(audio, 'guitar')"
+                                            :disabled="separateBusy"
+                                        >
+                                            Mute Guitar
+                                        </button>
+                                    </div>
+
+                                    <div
+                                        v-if="separateBusy && separateJob && separateJob.filename === audio.filename"
+                                        class="mt-3 separate-progress"
+                                    >
+                                        <div class="progress-label mb-1">
+                                            {{ separatePhaseLabel() }}<template v-if="typeof separateJob.overall === 'number'"> ({{ separatePercent() }}%)</template>
+                                        </div>
+                                        <div class="progress">
+                                            <div
+                                                class="progress-bar progress-bar-striped progress-bar-animated"
+                                                :style="{ width: separatePercent() + '%' }"
+                                            ></div>
+                                        </div>
+                                        <div class="text-muted small mt-1" v-if="separateJob.etaMs > 0">
+                                            Estimated time remaining: {{ formatEta(separateJob.etaMs) }}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="item-actions">
+                                    <button type="button" class="btn btn-primary btn-sm" @click.prevent="saveAudio(audio)">Save Sync</button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm" @click="removeAudio(audio)">Remove</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <Vue3Dropzone
+                        ref="audioDropzone"
+                        v-model="audioFiles"
+                        :maxFileSize="100"
+                        @error="dropzoneError"
+                    >
+                        <template #placeholder-img>&nbsp;</template>
+                        <template #title>Drop your audio file here</template>
+                        <template #description>Formats: mp3, ogg, flac (flac will be converted to ogg)</template>
+                    </Vue3Dropzone>
+
+                    <button
+                        type="button"
+                        @click="uploadAudio"
+                        class="btn btn-primary w-100 mt-3"
+                        :disabled="isUploading"
+                    >
+                        <font-awesome-icon :icon='["fas", "cloud-arrow-up"]' class="me-2" />
+                        {{ isUploading ? "Uploading..." : "Upload Audio" }}
+                    </button>
+                </div>
+            </section>
         </div>
 
         <!-- Tab File Page -->
-        <div v-else-if='this.page === "tab-file"' class="mb-5">
-            <h2 class="mt-4 mb-4">Method 1: Direct Edit</h2>
-            <p>
-                If you can access the file system, you can edit/replace the tab directly, the path is:<br />
-                <strong>{{ filePath }}</strong>
-            </p>
+        <div v-else-if='this.page === "tab-file"' class="config-stack">
+            <section class="surface-card config-card">
+                <div class="card-header-block">
+                    <h2>Method 1: Direct Edit</h2>
+                    <p>If you have filesystem access, you can edit or replace the tab file directly at this path:</p>
+                </div>
+                <div class="card-body-block">
+                    <code class="file-path-box">{{ filePath }}</code>
+                </div>
+            </section>
 
-            <h2 class="mt-4 mb-4">Method 2: Upload and replace the tab file</h2>
+            <section class="surface-card config-card">
+                <div class="card-header-block">
+                    <h2>Method 2: Upload &amp; Replace</h2>
+                    <p>Replace the existing score file while keeping all metadata, audio tracks, and sync points.</p>
+                </div>
+                <div class="card-body-block">
+                    <Vue3Dropzone
+                        v-model="tabFiles"
+                        :maxFileSize="500"
+                        @error="dropzoneError"
+                    >
+                        <template #title>Drop your replacement tab here</template>
+                        <template #description>Supports {{ supportedFormatCommaString }}</template>
+                    </Vue3Dropzone>
 
-            <Vue3Dropzone
-                v-model="tabFiles"
-                :maxFileSize="500"
-                @error="dropzoneError"
-            >
-                <template #title>
-                    Drop your tab here
-                </template>
-                <template #description>Supports {{ supportedFormatCommaString }}</template>
-            </Vue3Dropzone>
-
-            <button
-                @click="uploadTab"
-                class="btn btn-primary w-100 mt-4"
-                :disabled="isUploading"
-            >
-                {{ isUploading ? "Uploading..." : "Upload" }}
-            </button>
+                    <button
+                        type="button"
+                        @click="uploadTab"
+                        class="btn btn-primary w-100 mt-3"
+                        :disabled="isUploading"
+                    >
+                        <font-awesome-icon :icon='["fas", "cloud-arrow-up"]' class="me-2" />
+                        {{ isUploading ? "Uploading..." : "Upload &amp; Replace" }}
+                    </button>
+                </div>
+            </section>
         </div>
     </div>
 </template>
 
 <style scoped lang="scss">
-.menu {
-    display: flex;
-    gap: 10px;
+.tab-config-page {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 24px 20px 48px;
+}
 
-    a {
-        //text-decoration: underline;
+.config-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+.config-header-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+}
+
+.back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.config-title-wrap {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.config-title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.config-artist {
+    font-size: 0.84rem;
+    color: var(--text-muted);
+}
+
+.config-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.config-tabs {
+    display: inline-flex;
+    padding: 4px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    gap: 4px;
+    margin-bottom: 20px;
+
+    .config-tab {
+        padding: 7px 14px;
+        border-radius: var(--radius-sm);
+        font-size: 0.86rem;
+        font-weight: 500;
+        color: var(--text-secondary);
+        transition: background-color 0.15s ease, color 0.15s ease;
+
+        &:hover {
+            color: var(--text-primary);
+            background-color: var(--bg-hover);
+        }
+
+        &.active {
+            background-color: var(--accent);
+            color: #fff;
+            box-shadow: var(--shadow-sm);
+        }
     }
 }
 
-.youtube-item,
-.audio-item {
+.config-stack {
     display: flex;
-    gap: 15px;
-    align-items: flex-start;
-    border-bottom: 1px solid #333;
-    .info {
-        flex-grow: 1;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.config-card {
+    overflow: hidden;
+}
+
+.card-header-block {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border-subtle);
+
+    h2 {
+        margin: 0 0 3px;
+        font-size: 0.98rem;
+        font-weight: 650;
+        color: var(--text-primary);
     }
-    .buttons {
-        align-self: center;
+
+    p {
+        margin: 0;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+    }
+}
+
+.card-body-block {
+    padding: 20px;
+}
+
+.media-list {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.media-item {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    padding: 16px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+
+    .media-preview {
+        flex-shrink: 0;
+        width: 320px;
+        max-width: 100%;
+    }
+
+    .yt-embed {
+        width: 100%;
+        border-radius: var(--radius-sm);
+        display: block;
+    }
+
+    .audio-player {
+        width: 100%;
+        margin-bottom: 8px;
+    }
+
+    .media-caption {
+        margin-top: 8px;
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        word-break: break-all;
+    }
+
+    .info {
+        flex: 1;
+        min-width: 0;
+    }
+}
+
+.stem-tools {
+    margin-bottom: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.stem-btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.progress-label {
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+.item-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.file-path-box {
+    display: block;
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    font-size: 0.84rem;
+    word-break: break-all;
+}
+
+@media (max-width: 768px) {
+    .media-item {
+        flex-direction: column;
+
+        .media-preview {
+            width: 100%;
+        }
     }
 }
 </style>

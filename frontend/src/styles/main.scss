@@ -2,10 +2,124 @@
 @import "bootstrap/scss/bootstrap";
 @import "bootstrap-vue-next/dist/bootstrap-vue-next.css";
 
-// Cursor color
+// ============================================================
+// Unified Design Tokens (Linear / Flat.io / Soundslice inspired)
+// ============================================================
+:root,
+[data-bs-theme="dark"] {
+    --bg-app: #0d0f12;
+    --bg-surface: #14171c;
+    --bg-elevated: #1b2028;
+    --bg-subtle: #222731;
+    --bg-hover: rgba(255, 255, 255, 0.06);
+    --bg-active: rgba(99, 102, 241, 0.18);
+
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+
+    --text-primary: #f1f3f5;
+    --text-secondary: #a1a8b3;
+    --text-muted: #6e7681;
+
+    --accent: #6366f1;
+    --accent-hover: #7578f6;
+    --accent-soft: rgba(99, 102, 241, 0.16);
+    --accent-border: rgba(99, 102, 241, 0.45);
+
+    --danger: #ef4444;
+    --danger-soft: rgba(239, 68, 68, 0.14);
+    --warning: #f59e0b;
+    --warning-soft: rgba(245, 158, 11, 0.18);
+    --success: #10b981;
+
+    --dock-bg: rgba(18, 21, 27, 0.88);
+    --popover-bg: rgba(23, 27, 34, 0.96);
+
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-pill: 9999px;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36);
+    --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.5);
+
+    --nav-height: 54px;
+}
+
+[data-bs-theme="light"] {
+    --bg-app: #f5f6f8;
+    --bg-surface: #ffffff;
+    --bg-elevated: #ffffff;
+    --bg-subtle: #eef0f4;
+    --bg-hover: rgba(15, 23, 42, 0.05);
+    --bg-active: rgba(79, 70, 229, 0.11);
+
+    --border-subtle: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.18);
+
+    --text-primary: #111827;
+    --text-secondary: #4b5563;
+    --text-muted: #6b7280;
+
+    --accent: #4f46e5;
+    --accent-hover: #4338ca;
+    --accent-soft: rgba(79, 70, 229, 0.1);
+    --accent-border: rgba(79, 70, 229, 0.36);
+
+    --danger: #dc2626;
+    --danger-soft: rgba(220, 38, 38, 0.1);
+    --warning: #d97706;
+    --warning-soft: rgba(217, 119, 6, 0.14);
+    --success: #059669;
+
+    --dock-bg: rgba(255, 255, 255, 0.92);
+    --popover-bg: rgba(255, 255, 255, 0.98);
+
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.1);
+    --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.14);
+}
+
+// ============================================================
+// Base Typography & Page Defaults
+// ============================================================
+html,
+body {
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-family: $font-family-sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    letter-spacing: -0.01em;
+}
+
+a {
+    text-decoration: none;
+    color: var(--accent);
+    transition: color 0.15s ease;
+
+    &:hover {
+        color: var(--accent-hover);
+    }
+}
+
+.my-container {
+    max-width: 960px;
+}
+
+// ============================================================
+// AlphaTab Score Cursors & Selection Handles
+// ============================================================
 .at-cursor-beat {
-    background: rgba(20, 148, 27, 0.6);
+    background: rgba(16, 185, 129, 0.68);
+    border-radius: 2px;
     margin-left: 1px;
+}
+
+.light .at-cursor-beat {
+    background: rgba(79, 70, 229, 0.52);
 }
 
 // Enforce zero CSS transition lag in Snap cursor mode
@@ -16,12 +130,13 @@
 // Current Bar color
 .at-cursor-bar {
     &.enable {
-        background: rgba(0, 255, 47, 0.05);
+        background: rgba(16, 185, 129, 0.08);
     }
 }
 
 .at-selection div {
-    background: rgba(64, 64, 255, 0.1);
+    background: rgba(99, 102, 241, 0.14);
+    border-radius: 2px;
 }
 
 // Selection handles (drag to expand the highlighted practice range)
@@ -39,9 +154,9 @@
     position: absolute;
     pointer-events: auto;
     cursor: ew-resize;
-    background: #7cb9ff;
+    background: var(--accent);
     width: 5px;
-    border-radius: 2px;
+    border-radius: 3px;
     display: none;
 
     &.active {
@@ -60,16 +175,16 @@ body.at-selection-handle-drag {
     width: 22px;
     height: 22px;
     border-radius: 50%;
-    background: #e05252;
+    background: var(--danger);
     color: #fff;
     display: none;
     align-items: center;
     justify-content: center;
     font-size: 15px;
-    font-weight: bold;
+    font-weight: 600;
     line-height: 1;
     user-select: none;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
     z-index: 1002;
 
     &::after {
@@ -77,7 +192,7 @@ body.at-selection-handle-drag {
     }
 
     &:hover {
-        background: #c93f3f;
+        filter: brightness(0.92);
     }
 
     &.active {
@@ -87,43 +202,210 @@ body.at-selection-handle-drag {
 
 // Highlight color
 .at-highlight * {
-    fill: #0078ff;
-    stroke: #0078ff;
+    fill: var(--accent);
+    stroke: var(--accent);
 }
 
-@include color-mode(dark) {
-    .form-control {
-        background-color: $dark1;
+// ============================================================
+// Global Bootstrap Chrome Overrides (Cohesive Modern UI)
+// ============================================================
+.form-control,
+.form-select {
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    border-radius: var(--radius-sm);
+    font-size: 0.92rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 
-        &:focus {
-            background-color: darken($dark1, 10%);
-            border-color: $dark1;
-            box-shadow: 0 0 0 0.2rem rgba($dark1, 0.25);
-        }
+    &::placeholder {
+        color: var(--text-muted);
+    }
+
+    &:hover:not(:disabled) {
+        border-color: rgba(148, 163, 184, 0.38);
+    }
+
+    &:focus {
+        background-color: var(--bg-elevated);
+        color: var(--text-primary);
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    &:disabled {
+        opacity: 0.55;
+        background-color: var(--bg-subtle);
     }
 }
 
-@include color-mode(light) {}
-
-a {
-    text-decoration: none;
-    transition: color 0.2s;
+.form-label {
+    font-size: 0.86rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    margin-bottom: 0.4rem;
 }
 
-.form-select {
-    background-color: $dark1;
+.form-check-input {
+    background-color: var(--bg-elevated);
+    border-color: var(--border-strong);
+
+    &:checked {
+        background-color: var(--accent);
+        border-color: var(--accent);
+    }
+
+    &:focus {
+        box-shadow: 0 0 0 3px var(--accent-soft);
+        border-color: var(--accent);
+    }
+}
+
+.input-group-text {
+    background-color: var(--bg-subtle);
+    border-color: var(--border-strong);
+    color: var(--text-secondary);
+}
+
+.btn {
+    border-radius: var(--radius-sm);
+    font-weight: 500;
+    font-size: 0.88rem;
+    letter-spacing: -0.005em;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+
+    &:active:not(:disabled) {
+        transform: translateY(0.5px);
+    }
+}
+
+.btn-primary {
+    background-color: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+
+    &:hover,
+    &:focus-visible {
+        background-color: var(--accent-hover);
+        border-color: var(--accent-hover);
+        color: #fff;
+    }
+}
+
+.btn-secondary {
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+
+    &:hover,
+    &:focus-visible {
+        background-color: var(--bg-elevated);
+        border-color: var(--border-strong);
+        color: var(--text-primary);
+    }
+}
+
+.btn-outline-secondary {
+    background-color: transparent;
+    border: 1px solid var(--border-strong);
+    color: var(--text-secondary);
+
+    &:hover,
+    &:focus-visible {
+        background-color: var(--bg-hover);
+        border-color: var(--border-strong);
+        color: var(--text-primary);
+    }
+}
+
+.btn-danger {
+    background-color: var(--danger);
+    border-color: var(--danger);
+    color: #fff;
+
+    &:hover,
+    &:focus-visible {
+        filter: brightness(0.92);
+        color: #fff;
+    }
+}
+
+.card,
+.surface-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+}
+
+.alert-info {
+    background-color: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--text-primary);
+    border-radius: var(--radius-md);
+    font-size: 0.88rem;
+}
+
+.dropdown-menu {
+    background-color: var(--popover-bg);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
+    padding: 4px;
 }
 
 .form-floating {
     > label {
-        padding-left: 1.7rem;
+        color: var(--text-muted);
     }
 
-    > .form-control {
-        padding-left: 1.7rem;
+    > .form-control:focus ~ label::after,
+    > .form-control:not(:placeholder-shown) ~ label::after {
+        background-color: transparent !important;
     }
 }
 
-.my-container {
-    max-width: 1024px;
+// Vue3 Dropzone cohesive styling
+.dropzone {
+    background-color: var(--bg-surface) !important;
+    border: 1.5px dashed var(--border-strong) !important;
+    border-radius: var(--radius-lg) !important;
+    color: var(--text-secondary) !important;
+    transition: border-color 0.2s ease, background-color 0.2s ease !important;
+
+    &:hover {
+        border-color: var(--accent) !important;
+        background-color: var(--accent-soft) !important;
+    }
+}
+
+// Vue3 Notification polish
+.vue-notification-group {
+    margin: 12px;
+}
+
+.vue-notification {
+    border-radius: var(--radius-md) !important;
+    font-family: $font-family-sans-serif !important;
+    font-size: 0.88rem !important;
+    box-shadow: var(--shadow-md) !important;
+}
+
+// Custom sleek scrollbars
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: rgba(128, 138, 152, 0.28);
+    border-radius: 9999px;
+
+    &:hover {
+        background: rgba(128, 138, 152, 0.45);
+    }
 }

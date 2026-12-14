@@ -107,60 +107,199 @@ export default defineComponent({
 </script>
 
 <template>
-    <div class="container my-container">
-        <div class="display-6 mb-4 mt-5">Upload Guitar Pro or MusicXML files</div>
+    <div class="tab-new-page">
+        <div class="page-header">
+            <h1 class="page-title">Add New Tab</h1>
+            <p class="page-subtitle">Upload Guitar Pro or MusicXML files, or start from a blank template.</p>
+        </div>
 
-        <Vue3Dropzone
-            v-model="files"
-            :maxFileSize="500"
-            :multiple="true"
-            :maxFiles="10"
-            @error="dropzoneError"
-        >
-            <template #title>Drop your tabs here</template>
-            <template #description>Supports {{ supportedFormatCommaString }}</template>
-        </Vue3Dropzone>
+        <section class="surface-card upload-card">
+            <Vue3Dropzone
+                v-model="files"
+                :maxFileSize="500"
+                :multiple="true"
+                :maxFiles="10"
+                @error="dropzoneError"
+            >
+                <template #title>Drop your tab files here</template>
+                <template #description>Supports {{ supportedFormatCommaString }} (up to 10 files)</template>
+            </Vue3Dropzone>
 
-        <button
-            @click="upload"
-            class="btn btn-primary w-100 mt-4"
-            :disabled="isUploading"
-        >
-            {{ isUploading ? "Uploading..." : "Upload" }}
-        </button>
+            <button
+                type="button"
+                @click="upload"
+                class="btn btn-primary w-100 mt-3 upload-btn"
+                :disabled="isUploading"
+            >
+                <font-awesome-icon :icon='["fas", "cloud-arrow-up"]' class="me-2" />
+                {{ isUploading ? "Uploading..." : "Upload Tabs" }}
+            </button>
 
-        <ul class="mt-3">
-            <li>
-                <a href="#" @click.prevent='createEmpty("bass")' class="me-3">Create Empty Bass Tab</a>
-            </li>
-            <li>
-                <a href="#" @click.prevent='createEmpty("guitar")'>Create Empty Guitar Tab</a>
-            </li>
-        </ul>
+            <div class="templates-bar">
+                <span class="templates-label">Or start blank:</span>
+                <div class="template-actions">
+                    <button
+                        type="button"
+                        class="btn btn-sm btn-secondary"
+                        :disabled="isUploading"
+                        @click.prevent='createEmpty("bass")'
+                    >
+                        <font-awesome-icon :icon='["fas", "plus"]' class="me-1" />
+                        Empty Bass Tab
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-sm btn-secondary"
+                        :disabled="isUploading"
+                        @click.prevent='createEmpty("guitar")'
+                    >
+                        <font-awesome-icon :icon='["fas", "plus"]' class="me-1" />
+                        Empty Guitar Tab
+                    </button>
+                </div>
+            </div>
+        </section>
 
-        <div></div>
-
-        <h4 class="mt-5">Free Resources</h4>
-
-        <ul class="free-resources">
-            <li><a href="https://www.ultimate-guitar.com/" target="_blank" rel="noopener">Ultimate Guitar</a><br />Some free tabs in *.gp format</li>
-            <li><a href="https://www.911tabs.com/" target="_blank" rel="noopener">911Tabs</a><br />Search engine for tabs</li>
-            <li>
-                <a href="https://musescore.com/sheetmusic?instrument=72%2C73&recording_type=free-download" target="_blank" rel="noopener">MuseScore (Free Download filtered)</a><br />Some free tabs in
-                MusicXML format
-            </li>
-            <li><a href="https://gprotab.net/" target="_blank" rel="noopener">GProTab</a><br />Free Guitar Pro tabs in *.gp format</li>
-        </ul>
+        <section class="surface-card resources-card">
+            <h2 class="section-title">Free Tab Resources</h2>
+            <div class="resources-grid">
+                <a href="https://www.ultimate-guitar.com/" target="_blank" rel="noopener" class="resource-item">
+                    <span class="resource-name">Ultimate Guitar</span>
+                    <span class="resource-desc">Free tabs in *.gp format</span>
+                </a>
+                <a href="https://www.911tabs.com/" target="_blank" rel="noopener" class="resource-item">
+                    <span class="resource-name">911Tabs</span>
+                    <span class="resource-desc">Search engine for guitar &amp; bass tabs</span>
+                </a>
+                <a
+                    href="https://musescore.com/sheetmusic?instrument=72%2C73&recording_type=free-download"
+                    target="_blank"
+                    rel="noopener"
+                    class="resource-item"
+                >
+                    <span class="resource-name">MuseScore</span>
+                    <span class="resource-desc">Free downloadable MusicXML scores</span>
+                </a>
+                <a href="https://gprotab.net/" target="_blank" rel="noopener" class="resource-item">
+                    <span class="resource-name">GProTab</span>
+                    <span class="resource-desc">Free Guitar Pro tabs in *.gp format</span>
+                </a>
+            </div>
+        </section>
     </div>
 </template>
+
+<style scoped lang="scss">
+.tab-new-page {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 28px 20px 48px;
+}
+
+.page-header {
+    margin-bottom: 22px;
+}
+
+.page-title {
+    margin: 0 0 6px;
+    font-size: 1.5rem;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+}
+
+.page-subtitle {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--text-muted);
+}
+
+.upload-card {
+    padding: 22px;
+    margin-bottom: 20px;
+}
+
+.upload-btn {
+    height: 42px;
+    font-size: 0.92rem;
+}
+
+.templates-bar {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.templates-label {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+}
+
+.template-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.resources-card {
+    padding: 20px 22px;
+}
+
+.section-title {
+    margin: 0 0 14px;
+    font-size: 0.9rem;
+    font-weight: 650;
+    color: var(--text-secondary);
+}
+
+.resources-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.resource-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+
+    &:hover {
+        border-color: var(--accent-border);
+        background-color: var(--bg-hover);
+    }
+
+    .resource-name {
+        font-size: 0.88rem;
+        font-weight: 600;
+        color: var(--text-primary);
+    }
+
+    .resource-desc {
+        font-size: 0.78rem;
+        color: var(--text-muted);
+    }
+}
+
+@media (max-width: 600px) {
+    .resources-grid {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
 
 <style lang="scss">
 .img-details {
     opacity: 1 !important;
     visibility: visible !important;
-}
-
-.free-resources li {
-    margin-bottom: 15px;
 }
 </style>
