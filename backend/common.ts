@@ -5,6 +5,9 @@ export const supportedFormatList = [
     "gp4",
     "gp5",
     "musicxml",
+    "xml",
+    "mxl",
+    "tex",
     "capx",
 ];
 

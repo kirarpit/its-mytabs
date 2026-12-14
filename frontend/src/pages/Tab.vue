@@ -1110,6 +1110,7 @@ export default defineComponent({
                 this.api.scoreLoaded.on(async (score) => {
                     console.log("Score loaded");
 
+                    this.cleanDefaultDynamics(score);
                     this.applyColors(score);
 
                     // Track
@@ -1253,6 +1254,39 @@ export default defineComponent({
             const syncPoints = convertAlphaTexSyncPoint(syncPointsText);
             this.api.score.applyFlatSyncPoints(syncPoints);
             console.log("Applying advanced sync points:", syncPoints);
+        },
+
+        /**
+         * Guitar Pro files leave default DynamicValue.F on every voice independently,
+         * which causes alphaTab to draw staggered hanging "f" markings on multi-voice
+         * classical guitar scores when no real dynamics were authored. Hide dynamics
+         * automatically when every non-rest beat uses that untouched default F.
+         */
+        cleanDefaultDynamics(score) {
+            if (!score || !score.stylesheet || score.stylesheet.hideDynamics) {
+                return;
+            }
+            const defaultF = alphaTab.model.DynamicValue.F;
+            let sawAnyBeat = false;
+            for (const track of score.tracks || []) {
+                for (const staff of track.staves || []) {
+                    for (const bar of staff.bars || []) {
+                        for (const voice of bar.voices || []) {
+                            if (voice.isEmpty) continue;
+                            for (const beat of voice.beats || []) {
+                                if (beat.isEmpty || beat.isRest) continue;
+                                sawAnyBeat = true;
+                                if (beat.dynamics !== defaultF) {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (sawAnyBeat) {
+                score.stylesheet.hideDynamics = true;
+            }
         },
 
         // Style the score with custom colors
@@ -2008,7 +2042,7 @@ export default defineComponent({
         },
 
         getAlphaTabFingeringMode() {
-            if (this.setting.fingeringMode === "effect-band") {
+            if (this.setting.fingeringMode === "effect-band" || this.setting.fingeringMode === "hidden") {
                 return FingeringMode.SingleNoteEffectBand;
             }
             return FingeringMode.ScoreDefault;
