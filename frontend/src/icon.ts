@@ -13,7 +13,9 @@ import {
     faCheck,
     faChevronDown,
     faCloudArrowUp,
+    faCode,
     faFile,
+    faFloppyDisk,
     faFolder,
     faGear,
     faHeadphones,
@@ -25,6 +27,7 @@ import {
     faPen,
     faPlay,
     faPlus,
+    faPrint,
     faRepeat,
     faRotateLeft,
     faSliders,
@@ -70,6 +73,9 @@ library.add([
     faStopwatch,
     faWaveSquare,
     faCloudArrowUp,
+    faCode,
+    faFloppyDisk,
+    faPrint,
 ]);
 
 export { FontAwesomeIcon };

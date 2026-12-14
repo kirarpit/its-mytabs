@@ -1,0 +1,24 @@
+{
+    "name": "It's MyTabs",
+    "short_name": "MyTabs",
+    "description": "Self-hosted guitar, bass, and classical sheet music viewer and player",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "orientation": "any",
+    "background_color": "#0d0f12",
+    "theme_color": "#0d0f12",
+    "icons": [
+        {
+            "src": "/icon.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any maskable"
+        },
+        {
+            "src": "/icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml"
+        }
+    ]
+}

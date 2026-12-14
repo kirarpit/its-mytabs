@@ -65,4 +65,11 @@ const hideFooter = computed(() => route.meta?.hideFooter);
         }
     }
 }
+
+@media print {
+    .app-footer,
+    :deep(.vue-notification-group) {
+        display: none !important;
+    }
+}
 </style>

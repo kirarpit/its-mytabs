@@ -196,4 +196,14 @@ export default defineComponent({
         }
     }
 }
+
+@media print {
+    .my-navbar {
+        display: none !important;
+    }
+
+    .fixed-navbar {
+        padding-top: 0 !important;
+    }
+}
 </style>

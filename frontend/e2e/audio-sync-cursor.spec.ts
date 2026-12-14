@@ -276,4 +276,106 @@ test.describe("synth audio continuity, A/V cursor sync, and flicker-free smooth 
         await page.locator(".display-menu .display-row", { hasText: "Width" }).locator("button", { hasText: "1040" }).click();
         await page.locator(".display-menu .popover-close").click();
     });
+
+    test("resume last bar position persists across reload and Home key resets to bar 1", async ({ page, request }) => {
+        await waitForDemoTab(request);
+        await openTab(page, "synth");
+
+        // Jump forward 6 bars via ArrowRight
+        for (let i = 0; i < 6; i++) {
+            await page.keyboard.press("ArrowRight");
+        }
+        const savedTick = await page.evaluate(() => window.api.tickPosition);
+        expect(savedTick).toBeGreaterThan(0);
+
+        // Reload and verify position resumes at the saved tick
+        await page.reload();
+        await page.waitForFunction(
+            () => (window as any).api?.score && (window as any).api?.player?.isReadyForPlayback,
+            { timeout: 15000 },
+        );
+        await expect.poll(() => page.evaluate(() => window.api.tickPosition)).toBeGreaterThanOrEqual(savedTick - 10);
+
+        // Home key jumps cleanly back to bar 1 and persists 0
+        await page.keyboard.press("Home");
+        await expect.poll(() => page.evaluate(() => window.api.tickPosition)).toBe(0);
+    });
+
+    test("PDF/Print export invokes vector light-ink print and @media print hides chrome", async ({ page, request }) => {
+        await waitForDemoTab(request);
+        await openTab(page, "synth");
+
+        // Intercept api.print to verify vector SVG + black-on-white settings
+        await page.evaluate(() => {
+            const w = window as unknown as Record<string, unknown>;
+            w.__printArgs = null;
+            window.api.print = (width: string, settings: unknown) => {
+                w.__printArgs = { width, settings };
+            };
+        });
+
+        await page.locator('[data-testid="print-pdf-btn"]').click();
+        const printCall = await page.evaluate(() => (window as any).__printArgs);
+        expect(printCall).not.toBeNull();
+        expect(printCall.width).toBe("210mm");
+        expect(printCall.settings.core.engine).toBe("svg");
+        expect(printCall.settings.display.resources.mainGlyphColor).toBe("#000000");
+
+        // Verify @media print CSS hides navbar, song header, and bottom dock
+        await page.emulateMedia({ media: "print" });
+        const hidden = await page.evaluate(() => ({
+            nav: getComputedStyle(document.querySelector(".my-navbar")!).display,
+            header: getComputedStyle(document.querySelector(".song-header")!).display,
+            dock: getComputedStyle(document.querySelector(".toolbar")!).display,
+        }));
+        expect(hidden.nav).toBe("none");
+        expect(hidden.header).toBe("none");
+        expect(hidden.dock).toBe("none");
+        await page.emulateMedia({ media: "screen" });
+    });
+
+    test("PWA manifest is served and touch swipe flips 2-page spreads on tablet landscape", async ({ page, request }) => {
+        const res = await request.get("/manifest.webmanifest");
+        expect(res.ok()).toBe(true);
+        const manifest = await res.json();
+        expect(manifest.display).toBe("standalone");
+        expect(manifest.icons.length).toBeGreaterThanOrEqual(1);
+
+        await waitForDemoTab(request);
+        await page.setViewportSize({ width: 1024, height: 768 });
+        await openTab(page, "synth");
+
+        await page.locator(".display-selector .button").click();
+        await page.locator(".display-menu .display-row", { hasText: "Page" }).locator("button", { hasText: "2-Page" }).click();
+        await page.locator(".display-menu .popover-close").click();
+        await page.waitForTimeout(400);
+
+        const initialLabel = await page.locator(".spread-pager-label").textContent();
+        if (initialLabel && !initialLabel.includes("/ 1") && !initialLabel.includes("/ 2")) {
+            // Simulate horizontal swipe left -> next spread
+            await page.evaluate(() => {
+                const el = document.querySelector(".score-canvas")!;
+                const t1 = new Touch({ identifier: 1, target: el, clientX: 700, clientY: 350 });
+                const t2 = new Touch({ identifier: 1, target: el, clientX: 520, clientY: 355 });
+                el.dispatchEvent(new TouchEvent("touchstart", { touches: [t1], changedTouches: [t1], bubbles: true }));
+                el.dispatchEvent(new TouchEvent("touchend", { touches: [], changedTouches: [t2], bubbles: true }));
+            });
+            await expect(page.locator(".spread-pager-label")).not.toHaveText(initialLabel);
+
+            // Simulate horizontal swipe right -> back to first spread
+            await page.evaluate(() => {
+                const el = document.querySelector(".score-canvas")!;
+                const t1 = new Touch({ identifier: 2, target: el, clientX: 300, clientY: 350 });
+                const t2 = new Touch({ identifier: 2, target: el, clientX: 520, clientY: 355 });
+                el.dispatchEvent(new TouchEvent("touchstart", { touches: [t1], changedTouches: [t1], bubbles: true }));
+                el.dispatchEvent(new TouchEvent("touchend", { touches: [], changedTouches: [t2], bubbles: true }));
+            });
+            await expect(page.locator(".spread-pager-label")).toHaveText(initialLabel);
+        }
+
+        // Restore Single page layout
+        await page.locator(".display-selector .button").click();
+        await page.locator(".display-menu .display-row", { hasText: "Page" }).locator("button", { hasText: "Single" }).click();
+        await page.locator(".display-menu .popover-close").click();
+    });
 });

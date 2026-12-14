@@ -103,6 +103,15 @@ export default defineComponent({
                 // Do not handle these tagName, because the only input is sync point, it is weird when play space to test the sync point
                 // It will type a space in the input instead of playing the music
                 const el = e.target;
+                const isTextEditor =
+                    el &&
+                    (el.tagName === "TEXTAREA" ||
+                        el.tagName === "SELECT" ||
+                        el.isContentEditable ||
+                        (el.tagName === "INPUT" && el.type !== "number" && el.type !== "range"));
+                if (isTextEditor) {
+                    return;
+                }
                 const isEditable =
                     el &&
                     (el.tagName === "INPUT" ||
@@ -140,6 +149,9 @@ export default defineComponent({
                     } else if (e.code === "KeyM") {
                         e.preventDefault();
                         this.toggleMasterMute();
+                    } else if (e.code === "Home") {
+                        e.preventDefault();
+                        this.resetToStart();
                     } else if (this.isDoublePageActive && (e.code === "PageDown" || e.key === "]")) {
                         e.preventDefault();
                         this.nextSpread();
@@ -160,6 +172,14 @@ export default defineComponent({
             currentSpread: 0,
             totalPages: 0,
             totalSpreads: 0,
+            hasRestoredPosition: false,
+            showTexEditor: false,
+            texDraft: "",
+            texOriginal: "",
+            texLoading: false,
+            texSaving: false,
+            texError: "",
+            texStatus: "",
         };
     },
     computed: {
@@ -276,6 +296,14 @@ export default defineComponent({
             const maxWidth = widthMap[this.setting.pageWidth || "page"] || "1040px";
             return { maxWidth };
         },
+
+        isAlphaTexTab() {
+            return Boolean(this.tab?.originalFilename?.toLowerCase().endsWith(".tex"));
+        },
+
+        texDirty() {
+            return this.texDraft !== this.texOriginal;
+        },
     },
 
     watch: {
@@ -379,6 +407,9 @@ export default defineComponent({
                 this.isCountingIn = false;
                 this.api.pause();
                 releaseWakeLock();
+                if (this.api?.tickPosition !== undefined) {
+                    this.saveLastTick(this.api.tickPosition);
+                }
             }
 
             // Hide the cursor when playing
@@ -605,6 +636,13 @@ export default defineComponent({
                 }
             };
             window.addEventListener("click", this._onDocumentClick);
+
+            this._onPageHide = () => {
+                if (this.api && this.hasRestoredPosition && this.api.tickPosition !== undefined) {
+                    this.saveLastTick(this.api.tickPosition);
+                }
+            };
+            window.addEventListener("pagehide", this._onPageHide);
         } catch (e) {
             notify({
                 type: "error",
@@ -619,12 +657,19 @@ export default defineComponent({
     },
     beforeUnmount() {
         console.log("Before unmount");
+        if (this.api && this.hasRestoredPosition && this.api.tickPosition !== undefined) {
+            this.saveLastTick(this.api.tickPosition);
+        }
         this.destroyContainer();
         window.removeEventListener("keydown", this.keyEvents);
         window.removeEventListener("pointerdown", this.keepAudioDeviceAwake);
         if (this._onWindowResize) {
             window.removeEventListener("resize", this._onWindowResize);
             this._onWindowResize = undefined;
+        }
+        if (this._onPageHide) {
+            window.removeEventListener("pagehide", this._onPageHide);
+            this._onPageHide = undefined;
         }
         clearTimeout(this._resizeTimer);
         this.closeKeepAwakeContext();
@@ -1079,6 +1124,13 @@ export default defineComponent({
                     };
                     if (e.isSeek) {
                         this.lastRenderedTick = null;
+                        this.saveLastTick(e.currentTick);
+                    } else if (this.playing && e.currentTick > 0) {
+                        const now = Date.now();
+                        if (!this._lastSavedTickAt || now - this._lastSavedTickAt >= 1500) {
+                            this._lastSavedTickAt = now;
+                            this.saveLastTick(e.currentTick);
+                        }
                     }
                 });
 
@@ -1239,6 +1291,8 @@ export default defineComponent({
                     this.restorePlaybackRange();
                     if (this.savedPlaybackRange) {
                         setTimeout(() => this.seekToHighlightedRangeStart(), 0);
+                    } else {
+                        this.restoreSavedPosition();
                     }
                 });
 
@@ -1259,6 +1313,11 @@ export default defineComponent({
                     // When a range is selected, only clicks inside it count
                     if (this.selectionController && !this.selectionController.isWithinSelection(beat)) {
                         return;
+                    }
+
+                    const clickedTick = beat?.beat?.absolutePlaybackStart ?? beat?.absolutePlaybackStart;
+                    if (typeof clickedTick === "number" && clickedTick >= 0) {
+                        this.saveLastTick(clickedTick, true);
                     }
 
                     if (this.playing && this.enableCountIn) {
@@ -1365,6 +1424,7 @@ export default defineComponent({
                 this.api.playerFinished.on(() => {
                     if (!this.isLooping) {
                         this.playing = false;
+                        this.saveLastTick(0, true);
                     } else if (this.enableCountIn) {
                         // Looping a highlighted range wraps back to its start and
                         // keeps playing; count in again before the next iteration.
@@ -1410,6 +1470,8 @@ export default defineComponent({
             countIn.cancel();
             this.isCountingIn = false;
             this.seekDownBeat = null;
+            this.hasRestoredPosition = false;
+            this._lastSavedTickAt = 0;
         },
 
         simpleSync(offset) {
@@ -2651,9 +2713,12 @@ export default defineComponent({
             this.totalPages = pages.length;
             this.totalSpreads = spreads.length;
 
-            // Keep the active beat's spread in view across re-renders (e.g. Score <-> Score+Tab)
+            // Keep the active beat's spread in view across re-renders (e.g. Score <-> Score+Tab or Resume)
             let targetSpread = Math.max(0, Math.min(this.currentSpread, spreads.length - 1));
-            const curBeatBounds = this.api._currentBeatBounds || (this.api._currentBeat?.beat && lookup.findBeat(this.api._currentBeat.beat));
+            const curBeatBounds =
+                this.api._currentBeatBounds ||
+                (this.api._currentBeat?.beat && lookup.findBeat(this.api._currentBeat.beat)) ||
+                (this.api.tickPosition > 0 && this.findBeatBoundsAtTick(this.api.tickPosition, lookup));
             const curSys = curBeatBounds?.barBounds?.masterBarBounds?.staffSystemBounds;
             if (curSys) {
                 for (let si = 0; si < spreads.length; si++) {
@@ -3177,8 +3242,338 @@ export default defineComponent({
 
                 const targetTick = masterBars[target].start ?? 0;
                 this.api.tickPosition = targetTick;
+                this.saveLastTick(targetTick, true);
+                if (this.isDoublePageActive && this.api.boundsLookup) {
+                    const bb = this.findBeatBoundsAtTick(targetTick, this.api.boundsLookup);
+                    if (bb) {
+                        this.flipToBeatSpread(bb);
+                    }
+                }
             } catch (err) {
                 console.error("moveToBar error:", err);
+            }
+        },
+
+        saveLastTick(tick, force = false) {
+            if (!force && !this.hasRestoredPosition) {
+                return;
+            }
+            const clean = Math.max(0, Math.round(Number(tick) || 0));
+            this.setConfig("lastTick", clean);
+        },
+
+        findBeatBoundsAtTick(tick, lookup) {
+            if (!this.api?.score || !lookup) return null;
+            const track = this.api.score.tracks?.[this.selectedTrack] || this.api.score.tracks?.[0];
+            const bars = track?.staves?.[0]?.bars;
+            const masterBars = this.api.score.masterBars;
+            if (!bars || !masterBars || masterBars.length === 0) return null;
+
+            let barIdx = 0;
+            for (let i = 0; i < masterBars.length; i++) {
+                if ((masterBars[i].start ?? 0) <= tick) {
+                    barIdx = i;
+                } else {
+                    break;
+                }
+            }
+            const bar = bars[barIdx];
+            if (!bar?.voices) return null;
+            for (const voice of bar.voices) {
+                if (!voice?.beats?.length) continue;
+                let chosen = voice.beats[0];
+                for (const beat of voice.beats) {
+                    const start = beat.absolutePlaybackStart ?? beat.absoluteDisplayStart ?? 0;
+                    if (start <= tick) {
+                        chosen = beat;
+                    } else {
+                        break;
+                    }
+                }
+                const bb = lookup.findBeat(chosen);
+                if (bb) return bb;
+            }
+            return null;
+        },
+
+        restoreSavedPosition() {
+            if (this.hasRestoredPosition || this.savedPlaybackRange || !this.api?.score) {
+                return;
+            }
+            const savedTick = Number(this.getConfig("lastTick", 0));
+            this.hasRestoredPosition = true;
+            if (!Number.isFinite(savedTick) || savedTick <= 0) {
+                return;
+            }
+
+            const masterBars = this.api.score.masterBars || [];
+            if (masterBars.length === 0) {
+                return;
+            }
+
+            let barIdx = 0;
+            for (let i = 0; i < masterBars.length; i++) {
+                if ((masterBars[i].start ?? 0) <= savedTick) {
+                    barIdx = i;
+                } else {
+                    break;
+                }
+            }
+
+            const lastBar = masterBars[masterBars.length - 1];
+            const maxTick = (lastBar.start ?? 0) + (lastBar.calculateDuration?.() ?? 3840);
+            const clampedTick = Math.max(0, Math.min(savedTick, maxTick));
+            if (clampedTick <= 0) {
+                return;
+            }
+
+            this.playStartTick = clampedTick;
+            this.api.tickPosition = clampedTick;
+
+            if (this.isDoublePageActive && this.api.boundsLookup) {
+                const bb = this.findBeatBoundsAtTick(clampedTick, this.api.boundsLookup);
+                if (bb) {
+                    this.flipToBeatSpread(bb);
+                }
+            }
+
+            if (barIdx > 0) {
+                notify({
+                    type: "info",
+                    title: "Resumed position",
+                    text: `Bar ${barIdx + 1} (press Home to restart)`,
+                    duration: 2600,
+                });
+            }
+        },
+
+        resetToStart() {
+            if (!this.api) return;
+            this.api.tickPosition = 0;
+            this.playStartTick = 0;
+            this.saveLastTick(0, true);
+            if (this.isDoublePageActive && this.totalSpreads > 0) {
+                this.goToSpread(0, true);
+            } else {
+                window.scrollTo({ top: 0, behavior: "smooth" });
+            }
+        },
+
+        exportPdf() {
+            if (!this.api) return;
+            if (this.playing) {
+                this.pause();
+            }
+            const fullContrast = this.setting.fullContrastVoices !== false;
+            const printSettings = {
+                core: {
+                    engine: "svg",
+                    fontDirectory: `${window.location.origin}/font/`,
+                },
+                notation: {
+                    elements: {
+                        scoreTitle: true,
+                        scoreArtist: true,
+                        effectFingering: (this.setting.fingeringMode || "score") !== "hidden",
+                    },
+                },
+                display: {
+                    layoutMode: LayoutMode.Page,
+                    scale: 0.85,
+                    stretchForce: 0.9,
+                    resources: {
+                        tablatureFont: "bold 14px Arial",
+                        barNumberColor: "#555555",
+                        staffLineColor: "#888888",
+                        barSeparatorColor: "#222222",
+                        mainGlyphColor: "#000000",
+                        secondaryGlyphColor: fullContrast ? "#000000" : "rgba(0, 0, 0, 0.45)",
+                        scoreInfoColor: "#000000",
+                    },
+                },
+            };
+
+            try {
+                this.api.print("210mm", printSettings);
+            } catch (err) {
+                console.warn("Popup print window blocked or unavailable, falling back to window.print():", err);
+                window.print();
+            }
+        },
+
+        onScoreTouchStart(e) {
+            if (!this.isDoublePageActive || this.totalSpreads <= 1) {
+                this._touchSwipe = null;
+                return;
+            }
+            if (!e.touches || e.touches.length !== 1) {
+                this._touchSwipe = null;
+                return;
+            }
+            const target = e.target;
+            if (
+                target &&
+                target.closest &&
+                target.closest(".at-selection-handle, .tex-editor-drawer, button, input, textarea")
+            ) {
+                this._touchSwipe = null;
+                return;
+            }
+            const t = e.touches[0];
+            this._touchSwipe = { x: t.clientX, y: t.clientY, time: Date.now() };
+        },
+
+        onScoreTouchEnd(e) {
+            const start = this._touchSwipe;
+            this._touchSwipe = null;
+            if (!start || !this.isDoublePageActive || this.totalSpreads <= 1) {
+                return;
+            }
+            if (!e.changedTouches || e.changedTouches.length !== 1) {
+                return;
+            }
+            const dt = Date.now() - start.time;
+            if (dt > 600) {
+                return;
+            }
+            const t = e.changedTouches[0];
+            const dx = t.clientX - start.x;
+            const dy = t.clientY - start.y;
+            if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+                if (dx < 0) {
+                    this.nextSpread();
+                } else {
+                    this.prevSpread();
+                }
+            }
+        },
+
+        async toggleTexEditor() {
+            this.showTexEditor = !this.showTexEditor;
+            if (this.showTexEditor && !this.texOriginal && !this.texLoading) {
+                await this.loadTexSource();
+            }
+        },
+
+        async loadTexSource() {
+            this.texLoading = true;
+            this.texError = "";
+            this.texStatus = "";
+            try {
+                const token = await this.getTempToken();
+                const res = await fetch(this.getFileURL(token), {
+                    credentials: "include",
+                });
+                if (!res.ok) {
+                    throw new Error(`Failed to load AlphaTex (${res.status})`);
+                }
+                const text = await res.text();
+                this.texOriginal = text;
+                this.texDraft = text;
+            } catch (err) {
+                this.texError = err.message || String(err);
+            } finally {
+                this.texLoading = false;
+            }
+        },
+
+        validateTex(source) {
+            try {
+                const bytes = new TextEncoder().encode(source);
+                const settings = new alphaTab.Settings();
+                alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, settings);
+                return null;
+            } catch (err) {
+                return err?.message || String(err);
+            }
+        },
+
+        previewTex() {
+            if (!this.api) return false;
+            this.texError = "";
+            this.texStatus = "";
+            const err = this.validateTex(this.texDraft);
+            if (err) {
+                this.texError = err;
+                return false;
+            }
+            if (this.playing) {
+                this.pause();
+            }
+            this.syncContainerWidthForLayout();
+            this.api.tex(this.texDraft, [this.selectedTrack]);
+            this.texStatus = "Preview applied";
+            return true;
+        },
+
+        async saveTex() {
+            if (!this.isLoggedIn || this.texSaving) return;
+            this.texError = "";
+            this.texStatus = "";
+            const err = this.validateTex(this.texDraft);
+            if (err) {
+                this.texError = err;
+                return;
+            }
+            this.texSaving = true;
+            try {
+                this.previewTex();
+                const filename = this.tab?.originalFilename || `tab-${this.tabID}.tex`;
+                const file = new File([this.texDraft], filename, { type: "text/plain" });
+                const formData = new FormData();
+                formData.append("file", file);
+
+                const response = await fetch(baseURL + `/api/tab/${this.tabID}/replace`, {
+                    method: "POST",
+                    credentials: "include",
+                    body: formData,
+                });
+                await checkFetch(response);
+                this.texOriginal = this.texDraft;
+                this.texStatus = "Saved";
+                notify({
+                    type: "success",
+                    title: "Saved",
+                    text: `${filename} updated.`,
+                    duration: 2200,
+                });
+            } catch (saveErr) {
+                this.texError = saveErr?.message || String(saveErr);
+            } finally {
+                this.texSaving = false;
+            }
+        },
+
+        revertTex() {
+            this.texDraft = this.texOriginal;
+            this.texError = "";
+            this.previewTex();
+            this.texStatus = "Reverted";
+        },
+
+        onTexKeydown(e) {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                this.previewTex();
+            } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+                e.preventDefault();
+                if (this.isLoggedIn) {
+                    this.saveTex();
+                } else {
+                    this.previewTex();
+                }
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                this.showTexEditor = false;
+            } else if (e.key === "Tab") {
+                e.preventDefault();
+                const ta = e.target;
+                const start = ta.selectionStart;
+                const end = ta.selectionEnd;
+                this.texDraft = this.texDraft.slice(0, start) + "  " + this.texDraft.slice(end);
+                this.$nextTick(() => {
+                    ta.selectionStart = ta.selectionEnd = start + 2;
+                });
             }
         },
     },
@@ -3224,20 +3619,51 @@ export default defineComponent({
                 </div>
 
                 <button
+                    v-if="isAlphaTexTab"
+                    type="button"
+                    class="header-action-btn"
+                    :class="{ active: showTexEditor }"
+                    @click="toggleTexEditor()"
+                    title="Live AlphaTex quick-editor"
+                    data-testid="tex-editor-btn"
+                >
+                    <font-awesome-icon :icon='["fas", "code"]' />
+                    <span class="action-label">AlphaTex</span>
+                </button>
+
+                <button
+                    type="button"
+                    class="header-action-btn"
+                    @click="exportPdf()"
+                    :disabled="!ready"
+                    title="Print / Export vector PDF"
+                    data-testid="print-pdf-btn"
+                >
+                    <font-awesome-icon :icon='["fas", "print"]' />
+                    <span class="action-label">Print</span>
+                </button>
+
+                <button
                     v-if="isLoggedIn"
                     type="button"
-                    class="header-edit-btn"
+                    class="header-edit-btn header-action-btn"
                     @click="edit()"
                     title="Edit tab info, audio &amp; sync"
                 >
                     <font-awesome-icon :icon='["fas", "pen"]' />
-                    <span class="edit-label">Edit</span>
+                    <span class="edit-label action-label">Edit</span>
                 </button>
             </div>
         </div>
 
         <!-- Score Canvas (centered page width or 2-page book spread) -->
-        <div class="score-canvas" :class='{ "double-page": isDoublePageActive }' :style="scoreCanvasStyle">
+        <div
+            class="score-canvas"
+            :class='{ "double-page": isDoublePageActive }'
+            :style="scoreCanvasStyle"
+            @touchstart.passive="onScoreTouchStart"
+            @touchend.passive="onScoreTouchEnd"
+        >
             <div class="spread-stage">
                 <div class="spread-pages-bg" v-if="isDoublePageActive && spreadPages.length > 0" aria-hidden="true">
                     <div
@@ -3257,6 +3683,86 @@ export default defineComponent({
                 <div ref="bassTabContainer" class="at-host" v-pre></div>
             </div>
         </div>
+
+        <!-- Inline AlphaTex Quick-Editor Drawer -->
+        <aside v-if="showTexEditor" class="tex-editor-drawer" aria-label="AlphaTex editor">
+            <div class="tex-drawer-header">
+                <div class="tex-drawer-title">
+                    <font-awesome-icon :icon='["fas", "code"]' />
+                    <span>AlphaTex</span>
+                    <span v-if="texDirty" class="tex-dirty-dot" title="Unsaved changes"></span>
+                    <span v-if="texStatus" class="tex-status">{{ texStatus }}</span>
+                </div>
+                <div class="tex-drawer-actions">
+                    <button
+                        type="button"
+                        class="tex-btn"
+                        @click="previewTex()"
+                        :disabled="texLoading || texSaving"
+                        title="Apply live preview (Cmd/Ctrl+Enter)"
+                        data-testid="tex-preview-btn"
+                    >
+                        Preview
+                    </button>
+                    <button
+                        type="button"
+                        class="tex-btn"
+                        @click="revertTex()"
+                        :disabled="!texDirty || texLoading || texSaving"
+                        title="Revert unsaved edits"
+                        data-testid="tex-revert-btn"
+                    >
+                        Revert
+                    </button>
+                    <button
+                        v-if="isLoggedIn"
+                        type="button"
+                        class="tex-btn tex-btn-primary"
+                        @click="saveTex()"
+                        :disabled="texLoading || texSaving"
+                        title="Save to server (Cmd/Ctrl+S)"
+                        data-testid="tex-save-btn"
+                    >
+                        <font-awesome-icon :icon='["fas", "floppy-disk"]' />
+                        <span>{{ texSaving ? "Saving…" : "Save" }}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="tex-close-btn"
+                        @click="showTexEditor = false"
+                        aria-label="Close AlphaTex editor"
+                    >
+                        <font-awesome-icon :icon='["fas", "xmark"]' />
+                    </button>
+                </div>
+            </div>
+
+            <div v-if="texError" class="tex-error-banner" role="alert" data-testid="tex-error">
+                {{ texError }}
+            </div>
+
+            <div v-if="texLoading" class="tex-loading">Loading AlphaTex source…</div>
+            <textarea
+                v-else
+                v-model="texDraft"
+                class="tex-textarea"
+                spellcheck="false"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                @keydown="onTexKeydown"
+                aria-label="AlphaTex source code"
+                data-testid="tex-textarea"
+            ></textarea>
+
+            <div class="tex-drawer-footer">
+                <span><code>lf 2..5</code> LH 1–4</span>
+                <span><code>string</code> ①–⑥</span>
+                <span><code>barre (5 full)</code> barré</span>
+                <span><code>nh</code> harm.</span>
+                <span class="tex-shortcut">⌘↵ Preview</span>
+            </div>
+        </aside>
 
         <!-- Reserve space for YouTube overlay when active -->
         <div :class='{ "yt-margin": currentAudio.startsWith(`youtube-`) }'></div>
@@ -3988,7 +4494,7 @@ $youtube-height: 200px;
 .tab-page {
     flex: 1;
     width: 100%;
-    padding: 0 0 calc(#{$toolbar-height} + 16px);
+    padding: 0 0 calc(#{$toolbar-height} + 16px + env(safe-area-inset-bottom, 0px));
     color: var(--text-primary);
     background-color: var(--bg-app);
 
@@ -4015,85 +4521,21 @@ $youtube-height: 200px;
             color: #3f3f46;
         }
 
-        .header-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    flex-shrink: 0;
-}
-
-.spread-pager {
-    display: inline-flex;
-    align-items: center;
-    height: 24px;
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-subtle);
-    border: 1px solid var(--border-subtle);
-    overflow: hidden;
-
-    .spread-nav-btn {
-        width: 24px;
-        height: 100%;
-        background: transparent;
-        border: none;
-        color: var(--text-secondary);
-        font-size: 0.92rem;
-        line-height: 1;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-
-        &:hover:not(:disabled) {
-            background-color: var(--bg-hover);
-            color: var(--text-primary);
-        }
-
-        &:disabled {
-            opacity: 0.3;
-            cursor: not-allowed;
-        }
-    }
-
-    .spread-pager-label {
-        padding: 0 8px;
-        font-size: 0.74rem;
-        font-weight: 500;
-        color: var(--text-primary);
-        font-variant-numeric: tabular-nums;
-        border-left: 1px solid var(--border-subtle);
-        border-right: 1px solid var(--border-subtle);
-        white-space: nowrap;
-    }
-}
-
-.tab-page.light .spread-pager {
-    background-color: #f4f4f5;
-    border-color: #e4e4e7;
-
-    .spread-nav-btn {
-        color: #3f3f46;
-
-        &:hover:not(:disabled) {
-            background-color: #e4e4e7;
-            color: #18181b;
-        }
-    }
-
-    .spread-pager-label {
-        color: #18181b;
-        border-color: #e4e4e7;
-    }
-}
-
-.header-edit-btn {
+        .header-action-btn,
+        .header-edit-btn {
             background-color: #f4f4f5;
             border-color: #e4e4e7;
             color: #3f3f46;
 
-            &:hover {
+            &:hover:not(:disabled) {
                 background-color: #e4e4e7;
                 color: #18181b;
+            }
+
+            &.active {
+                background-color: #18181b;
+                border-color: #18181b;
+                color: #ffffff;
             }
         }
     }
@@ -4224,6 +4666,7 @@ $youtube-height: 200px;
     }
 }
 
+.header-action-btn,
 .header-edit-btn {
     display: inline-flex;
     align-items: center;
@@ -4238,11 +4681,22 @@ $youtube-height: 200px;
     font-weight: 500;
     cursor: pointer;
     flex-shrink: 0;
-    transition: background-color 0.12s ease, color 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 
-    &:hover {
+    &:hover:not(:disabled) {
         background-color: var(--bg-hover);
         color: var(--text-primary);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    &.active {
+        background-color: var(--btn-primary-bg);
+        border-color: var(--btn-primary-bg);
+        color: var(--btn-primary-text);
     }
 }
 
@@ -4326,6 +4780,7 @@ $youtube-height: 200px;
     bottom: 0;
     left: 0;
     right: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     z-index: 1000;
     background-color: var(--dock-bg);
     backdrop-filter: blur(12px);
@@ -5220,6 +5675,7 @@ $youtube-height: 200px;
 }
 
 .mobile {
+    .header-action-btn .action-label,
     .header-edit-btn .edit-label {
         display: none;
     }
@@ -5233,6 +5689,280 @@ $youtube-height: 200px;
 
     .player-container .sync-offset {
         display: none;
+    }
+}
+
+// ============================================================
+// Inline AlphaTex Quick-Editor Drawer
+// ============================================================
+.tex-editor-drawer {
+    position: fixed;
+    top: var(--nav-height, 44px);
+    right: 0;
+    bottom: calc(#{$toolbar-height} + env(safe-area-inset-bottom, 0px));
+    width: min(440px, 44vw);
+    z-index: 950;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--bg-surface);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    color: var(--text-primary);
+}
+
+.tex-drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+}
+
+.tex-drawer-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    min-width: 0;
+}
+
+.tex-dirty-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: var(--warning, #f59e0b);
+    flex-shrink: 0;
+}
+
+.tex-status {
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.tex-drawer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.tex-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background-color: var(--bg-subtle);
+    color: var(--text-primary);
+    font-size: 0.73rem;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+        background-color: var(--bg-hover);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    &.tex-btn-primary {
+        background-color: var(--btn-primary-bg);
+        border-color: var(--btn-primary-bg);
+        color: var(--btn-primary-text);
+        font-weight: 600;
+
+        &:hover:not(:disabled) {
+            background-color: var(--btn-primary-hover);
+            border-color: var(--btn-primary-hover);
+        }
+    }
+}
+
+.tex-close-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+
+    &:hover {
+        background-color: var(--bg-hover);
+        color: var(--text-primary);
+    }
+}
+
+.tex-error-banner {
+    padding: 7px 10px;
+    font-size: 0.74rem;
+    line-height: 1.35;
+    color: var(--danger);
+    background-color: var(--danger-soft);
+    border-bottom: 1px solid rgba(239, 68, 68, 0.3);
+    word-break: break-word;
+    flex-shrink: 0;
+}
+
+.tex-loading {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.tex-textarea {
+    flex: 1;
+    width: 100%;
+    padding: 10px 12px;
+    border: none;
+    outline: none;
+    resize: none;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.78rem;
+    line-height: 1.5;
+    tab-size: 2;
+    white-space: pre;
+    overflow: auto;
+}
+
+.tex-drawer-footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface);
+    font-size: 0.69rem;
+    color: var(--text-muted);
+    flex-shrink: 0;
+
+    code {
+        padding: 1px 4px;
+        border-radius: 3px;
+        background-color: var(--bg-subtle);
+        color: var(--text-secondary);
+        font-size: 0.68rem;
+    }
+
+    .tex-shortcut {
+        margin-left: auto;
+        font-weight: 500;
+    }
+}
+
+@media (max-width: 960px) {
+    .tex-editor-drawer {
+        top: auto;
+        left: 0;
+        right: 0;
+        width: 100%;
+        height: 44vh;
+        border-left: none;
+        border-top: 1px solid var(--border-strong);
+    }
+}
+
+// ============================================================
+// Touch / Tablet (iPad Music Stand) Hit-Target Ergonomics
+// ============================================================
+@media (pointer: coarse) {
+    .spread-pager {
+        height: 34px;
+
+        .spread-nav-btn {
+            width: 36px;
+            font-size: 1.1rem;
+        }
+    }
+
+    .header-action-btn,
+    .header-edit-btn {
+        height: 32px;
+        padding: 0 10px;
+    }
+
+    .dock-inner {
+        height: 50px;
+    }
+
+    .dock-btn,
+    .volume-control,
+    .speed-control,
+    .zoom-control {
+        height: 36px;
+    }
+
+    .volume-control .volume-mute-btn,
+    .speed-control .speed-step-btn,
+    .zoom-control .zoom-btn {
+        width: 34px;
+    }
+}
+
+// ============================================================
+// Print / PDF Fallback (@media print)
+// ============================================================
+@media print {
+    .tab-page {
+        padding: 0 !important;
+        background-color: #ffffff !important;
+        color: #000000 !important;
+    }
+
+    .song-header,
+    .toolbar,
+    .tex-editor-drawer,
+    .spread-pages-bg,
+    .yt-margin,
+    .player-container,
+    :deep(.at-cursors),
+    :deep(.at-selection-handles) {
+        display: none !important;
+    }
+
+    .score-canvas,
+    .score-canvas.double-page {
+        max-width: 100% !important;
+        min-height: 0 !important;
+        padding: 0 !important;
+        margin: 0 !important;
+    }
+
+    .at-host,
+    :deep(.at-main),
+    :deep(.at-viewport),
+    :deep(.at-surface) {
+        width: 100% !important;
+        height: auto !important;
+        overflow: visible !important;
+    }
+
+    :deep(.at-surface > div) {
+        display: block !important;
+        position: relative !important;
+        left: auto !important;
+        top: auto !important;
+        break-inside: avoid;
+        page-break-inside: avoid;
     }
 }
 </style>

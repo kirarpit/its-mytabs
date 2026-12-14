@@ -24,7 +24,11 @@ This fork keeps full compatibility with upstream's backend, auth, data format, a
 | Area | Upstream (`louislam/its-mytabs`) | This Fork (`kirarpit/its-mytabs`) |
 | --- | --- | --- |
 | **UI & Workspace Density** | Bootstrap 5 chrome, taller headers & toolbar | Compact monochrome studio UI (`42px` top bar, single-line song header, `44px` transport dock), responsive down to `720px` with zero clipping, cohesive Light & Dark themes |
-| **2-Page Book Spread** | Single scrolling column only | **Paginated 2-Page Book Mode** (`Pages 1–2 / N`) sized to viewport with zero vertical scroll, `‹ / ›` pager & `PageUp`/`PageDown`/`[`/`]` flips, **automatic page turns during playback**, and full click-to-seek + drag-selection on both pages |
+| **2-Page Book Spread** | Single scrolling column only | **Paginated 2-Page Book Mode** (`Pages 1–2 / N`) sized to viewport with zero vertical scroll, `‹ / ›` pager, `PageUp`/`PageDown`/`[`/`]` & **tablet touch-swipe** page turns, **automatic page turns during playback**, and full click-to-seek + drag-selection on both pages |
+| **Resume Last Bar** | Always resets to bar 1 on reload | Automatically saves and restores your last played/seeked bar per tab across reloads (including opening the exact 2-Page spread), with `Home` to jump back to bar 1 |
+| **Vector PDF / Print Export** | No print/PDF button | One-click **Print / PDF** export via vector SVG rendering with title/artist header and forced black-on-white ink (even from Dark Mode), plus clean `@media print` fallback |
+| **Tablet / iPad Music Stand** | Standard web page | Installable **PWA** (`manifest.webmanifest` + Apple touch/standalone meta tags), safe-area dock insets, horizontal **touch-swipe page turns** in 2-Page mode, and larger coarse-pointer tap targets |
+| **Inline AlphaTex Quick-Editor** | Re-upload entire file to tweak score | Live toggleable **AlphaTex** code drawer directly inside the player for `.tex` tabs with syntax pre-validation, instant **`Preview` (`⌘/Ctrl+Enter`)**, **`Save` (`⌘/Ctrl+S`)** back to server, **`Revert`**, and an inline fingering/barré cheat sheet |
 | **Page Width Control** | Always stretches 100% viewport width | In-player **Width** control (`860` / **`1040` default** / `1280` / `Full`) so 5–6 bars per row keep crisp printed-sheet proportions on wide screens |
 | **Audio ↔ Cursor Sync** | Synth cursor leads speaker output by ~200–350ms over HTTP (`ScriptProcessor` buffer + hardware latency); CSS transitions overshoot/flicker in Smooth mode | **60fps `AudioContext`-synced cursor** compensating WebAudio buffer + `baseLatency` + `outputLatency` (upstream fix opened in [PR #116](https://github.com/louislam/its-mytabs/pull/116)), exclusive flicker-free Smooth `rAF` interpolation, and `-150ms..+250ms` **Sync Offset** slider |
 | **Speed & Volume Controls** | Text `%` input with 1000ms debounce; no master volume slider | **`- 100% +` Speed stepper** (`±5%`) + **Playback Speed popover** (slider `25–150%`, one-click presets `50%..125%`, custom `%`, Reset); **inline Master Volume slider + Mute (`M`)** persisted across reloads for Synth, Backing Track, Audio, and YouTube |
@@ -71,7 +75,9 @@ This fork keeps full compatibility with upstream's backend, auth, data format, a
 | `S` | Play from first bar containing notes (`-2` bar lead-in) |
 | `M` | Toggle Master Mute |
 | `-` / `=` | Zoom out / Zoom in (`50%–150%`) |
-| `PageUp` / `PageDown` (or `[` / `]`) | Flip to previous / next spread in 2-Page mode |
+| `Home` | Jump back to bar 1 (resets saved resume position) |
+| `PageUp` / `PageDown` (or `[` / `]`) | Flip to previous / next spread in 2-Page mode (swipe left/right on tablet) |
+| `⌘/Ctrl + Enter` / `⌘/Ctrl + S` | Live preview / Save inside the inline AlphaTex quick-editor |
 
 ---
 
