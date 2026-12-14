@@ -1,212 +1,174 @@
 <div align="center" width="100%">
-    <img src="./frontend/public/icon.png" width="128" alt="It's MyTabs" />
+    <img src="./frontend/public/icon.png" width="112" alt="It's MyTabs" />
+    <h1>It's MyTabs (Enhanced Fork)</h1>
+    <p>
+        Open-source, self-hosted guitar &amp; bass tab and classical sheet-music viewer/player.<br/>
+        Forked from <a href="https://github.com/louislam/its-mytabs"><code>louislam/its-mytabs</code></a> with a compact studio UI, sample-accurate 60fps cursor sync, paginated 2-page book mode, classical guitar engraving polish, and an agentic score-import skill.
+    </p>
 </div>
 
-# It's MyTabs
+<p align="center">
+    <a href="https://github.com/kirarpit/its-mytabs"><img src="https://img.shields.io/github/last-commit/kirarpit/its-mytabs?style=flat" alt="Last commit" /></a>
+    <a href="https://github.com/louislam/its-mytabs"><img src="https://img.shields.io/badge/upstream-louislam%2Fits--mytabs-blue?style=flat" alt="Upstream" /></a>
+    <a href="https://github.com/kirarpit/its-mytabs/blob/master/LICENSE"><img src="https://img.shields.io/github/license/kirarpit/its-mytabs?style=flat" alt="License" /></a>
+</p>
 
-<a target="_blank" href="https://github.com/louislam/its-mytabs"><img src="https://img.shields.io/github/stars/louislam/its-mytabs?style=flat" /></a>
-<a target="_blank" href="https://hub.docker.com/r/louislam/its-mytabs"><img src="https://img.shields.io/docker/pulls/louislam/its-mytabs" /></a>
-<a target="_blank" href="https://hub.docker.com/r/louislam/its-mytabs"><img src="https://img.shields.io/docker/v/louislam/its-mytabs/latest?label=docker%20image%20ver." /></a>
-<a target="_blank" href="https://github.com/louislam/its-mytabs"><img src="https://img.shields.io/github/last-commit/louislam/its-mytabs" /></a>
+![2-Page Book Spread — Light Mode](./docs/screenshots/player-2page-light.png)
 
-Open source, web based, self hostable guitar/bass tab viewer and player, similar to Songsterr.
+---
 
-<img width="600" alt="image" src="https://github.com/user-attachments/assets/d7859f4a-8ae0-41e2-bdeb-93b900cc0220" />
-<img width="200"  alt="image" src="https://github.com/user-attachments/assets/c980d516-8f6d-4cca-8a59-4a1a4cc75b1b" />
+## What's Improved Over Upstream (`louislam/its-mytabs`)
 
-## Live Demo
+This fork keeps full compatibility with upstream's backend, auth, data format, and zero-bloat Deno Docker build (no extra npm packages added) while focusing on **reading comfort, classical guitar notation, playback sync accuracy, and everyday practice ergonomics**.
 
-https://its-mytabs.kuma.pet/tab/1?audio=youtube-VuKSlOT__9s&track=2
+| Area | Upstream (`louislam/its-mytabs`) | This Fork (`kirarpit/its-mytabs`) |
+| --- | --- | --- |
+| **UI & Workspace Density** | Bootstrap 5 chrome, taller headers & toolbar | Compact monochrome studio UI (`42px` top bar, single-line song header, `44px` transport dock), responsive down to `720px` with zero clipping, cohesive Light & Dark themes |
+| **2-Page Book Spread** | Single scrolling column only | **Paginated 2-Page Book Mode** (`Pages 1–2 / N`) sized to viewport with zero vertical scroll, `‹ / ›` pager & `PageUp`/`PageDown`/`[`/`]` flips, **automatic page turns during playback**, and full click-to-seek + drag-selection on both pages |
+| **Page Width Control** | Always stretches 100% viewport width | In-player **Width** control (`860` / **`1040` default** / `1280` / `Full`) so 5–6 bars per row keep crisp printed-sheet proportions on wide screens |
+| **Audio ↔ Cursor Sync** | Synth cursor leads speaker output by ~200–350ms over HTTP (`ScriptProcessor` buffer + hardware latency); CSS transitions overshoot/flicker in Smooth mode | **60fps `AudioContext`-synced cursor** compensating WebAudio buffer + `baseLatency` + `outputLatency` (upstream fix opened in [PR #116](https://github.com/louislam/its-mytabs/pull/116)), exclusive flicker-free Smooth `rAF` interpolation, and `-150ms..+250ms` **Sync Offset** slider |
+| **Speed & Volume Controls** | Text `%` input with 1000ms debounce; no master volume slider | **`- 100% +` Speed stepper** (`±5%`) + **Playback Speed popover** (slider `25–150%`, one-click presets `50%..125%`, custom `%`, Reset); **inline Master Volume slider + Mute (`M`)** persisted across reloads for Synth, Backing Track, Audio, and YouTube |
+| **In-Player Display Inspector** | Most display options tucked into Settings page | Live floating **Display & Sync** popover right in the dock: Stave (`Score+Tab`/`Score`/`Tab`/`Horiz`), Bars/row (`Auto`, `3`–`6`), Page (`Single`/`2-Page`), Width, Spacing (`Tight`/`Normal`/`Wide`), Fingerings (`Score`/`Band`/`Off`), Full-Contrast Voices, Score Theme (`Light`/`Dark`), Cursor (`Snap`/`Smooth`), Sync Offset |
+| **Zoom Control** | Browser zoom only | In-player **Zoom (`50%–150%`)** stepper in the dock + `-` / `=` shortcuts |
+| **Classical Engraving Polish** | Default GP `f` stamped on every voice (staggered hanging `f`s); voice rests collide with noteheads/barrés; `Fingerings: Off` left inline fingerings visible | Auto-hides uniform untouched GP default `f` dynamics, surgically hides only colliding polyphonic spacer rests (preserving all clean inner/bass voice rests), and properly hides inline + band fingerings in `Off` mode |
+| **Score Formats** | `.gp`, `.gpx`, `.gp3`, `.gp4`, `.gp5`, `.musicxml`, `.capx` | Adds **`.xml`**, **`.mxl`** (compressed MusicXML), and **`.tex`** (AlphaTex — ideal for clean editable fingerings, barrés, and string numbers) |
+| **Agentic Score Import** | Manual file upload only | Checked-in **[`skills/mytabs-import`](./skills/mytabs-import/SKILL.md)** agent skill + zero-dep CLI ([`mytabs_cli.mjs`](./skills/mytabs-import/scripts/mytabs_cli.mjs)) for validating, cleaning GP files, uploading/replacing scores, and attaching YouTube recordings |
+| **Regression Tests & Docker Build** | Base E2E tests; Docker build expected prebuilt `dist` | Multi-stage `Dockerfile` builds frontend directly from source; Playwright regression suite ([`audio-sync-cursor.spec.ts`](./frontend/e2e/audio-sync-cursor.spec.ts)) covering audio buffer continuity, flicker-free Smooth cursor, volume, speed, dock overflow, dynamics, and 2-page spread |
 
-## Features
+---
+
+## Screenshots
+
+### 2-Page Book Spread — Dark Mode
+![2-Page Book Spread — Dark Mode](./docs/screenshots/player-2page-dark.png)
+
+### Score + Tab (`1040px` Page Width) & Live Display / Sync Inspector
+![Score + Tab with Display & Sync Popover](./docs/screenshots/player-scoretab-display.png)
+
+### Quick Speed Presets & Master Volume Controls
+![Dark Score+Tab with Playback Speed Popover](./docs/screenshots/player-dark-speed.png)
+
+---
+
+## Core Features (Inherited + Enhanced)
 
 - Free and open source (MIT License)
-- Supports guitar tabs and bass tabs
-- Sync your tabs with audio files (.mp3, .ogg) or Youtube videos
-- MIDI Synth - able to mute tracks and solo tracks
-- Supports .gp, .gpx, .gp3, .gp4, .gp5, .musicxml, .capx formats
-- Simple UI/UX
-- Mobile friendly
-- Offer different cursor modes:
-  - No cursor (just auto scroll the tab) - You can use it to learn to coop with drums, not just following the cursor
-  - Highlight the current bar
-  - Follow cursor
-- Notes coloring
-- Dark/Light tab colors
-- Able to show the score view instead of tab view
-- Able to share tabs with others with a link
+- Guitar, classical guitar, and bass notation + tablature powered by [alphaTab](https://github.com/CoderLine/alphaTab)
+- Sync tabs with local audio files (`.mp3`, `.ogg`, `.flac`) or YouTube videos, plus built-in MIDI Synth with per-track Mute/Solo/Volume
+- Supports `.gp`, `.gpx`, `.gp3`, `.gp4`, `.gp5`, `.musicxml`, `.xml`, `.mxl`, `.tex` (AlphaTex), and `.capx`
+- Drag-to-select practice ranges with start/end handles, looping, count-in, and metronome
+- Shareable tab links and mobile-friendly responsive layout
 
-## Installation
+---
 
-Support: x64, ARM64
+## Keyboard Shortcuts
 
-Tip: Youtube videos may not work on a private ip address (e.g. 192.168.x.x), use `localhost` or a public ip/domain instead.
+| Key | Action |
+| --- | --- |
+| `Space` | Play / Pause |
+| `←` / `→` | Step cursor to previous / next bar (auto-turns pages in 2-Page mode) |
+| `↑` | Restart from highlighted range (or first bar with notes) |
+| `S` | Play from first bar containing notes (`-2` bar lead-in) |
+| `M` | Toggle Master Mute |
+| `-` / `=` | Zoom out / Zoom in (`50%–150%`) |
+| `PageUp` / `PageDown` (or `[` / `]`) | Flip to previous / next spread in 2-Page mode |
 
-### Windows (exe)
+---
 
-Download the latest release (its-mytabs-v1.x.x-windows.zip) from [Releases](https://github.com/louislam/its-mytabs/releases/latest) page, unzip it, and run `its-mytabs.exe`.
+## Installation (Build From Source with Docker Compose)
 
-### Docker Compose
+```bash
+git clone https://github.com/kirarpit/its-mytabs.git
+cd its-mytabs
+```
 
-Download the [compose.yaml]() file and put it in an empty folder.
+Create a `docker-compose.yml` (or point `build:` at the cloned directory):
 
 ```yaml
 services:
     app:
-        image: louislam/its-mytabs:1
+        build: .
         ports:
-            # Host Port:Container Port
             - "47777:47777"
         volumes:
-            # Host Path:Container Path
             - ./data:/app/data
         restart: unless-stopped
 ```
 
 ```bash
-docker compose up  # Run in foreground
-# or
-docker compose up -d  # Run in background
+docker compose up -d --build
 ```
 
-Go to `http://localhost:47777` to access the web UI.
+Open `http://localhost:47777` in your browser.
 
-### Docker
+> **Tip:** YouTube embeds may require `localhost` or a domain/HTTPS depending on browser policies. Plain HTTP LAN access (`http://host:47777`) is fully supported for MIDI Synth playback with sample-accurate WebAudio cursor sync.
 
-```bash
-docker run -d --name its-mytabs -p 47777:47777 -v its-mytabs:/app/data --restart unless-stopped louislam/its-mytabs:1
-```
+### Deno (Non-Docker)
 
-Go to `http://localhost:47777` to access the web UI.
-
-### Deno (Non Docker) (Linux/Windows/MacOS)
-
-Requirements:
-
-- [Deno](https://deno.land/) 2.4.4 or above
-- Git
+Requirements: [Deno](https://deno.land/) 2.4.4+ and Git.
 
 ```bash
-git clone https://github.com/louislam/its-mytabs.git
+git clone https://github.com/kirarpit/its-mytabs.git
 cd its-mytabs
-
-# Check out the latest version from Release page
-git checkout 1.X.X --force
 deno task setup
 deno task start
 ```
 
-Go to `http://localhost:47777` to access the web UI.
+---
 
-## Screenshots
+## Agentic Score Import Skill (`skills/mytabs-import`)
 
-<img width="300"  alt="image" src="https://github.com/user-attachments/assets/266c6c5a-ae86-4b88-8305-3ae120cf4dd8" />
+This repo includes a reusable agent skill ([`skills/mytabs-import/SKILL.md`](./skills/mytabs-import/SKILL.md)) and zero-dependency Node CLI ([`mytabs_cli.mjs`](./skills/mytabs-import/scripts/mytabs_cli.mjs)) to keep score discovery, PDF conversion, fingering/barré annotation, and validation cleanly decoupled from the web player:
 
-<img width="300"  alt="image" src="https://github.com/user-attachments/assets/a57293a4-5399-4a76-a14d-da026d0c4a7a" />
+```bash
+# Convert a Guitar Pro / MusicXML score into clean editable AlphaTex
+node skills/mytabs-import/scripts/mytabs_cli.mjs clean-gp input.gp draft.tex
 
-<img width="300" alt="image" src="https://github.com/user-attachments/assets/972aa28a-1235-465a-be47-ed2bc9bb3035" />
+# Validate syntax, bar durations, fingerings, barrés, and dynamics via alphaTab
+node skills/mytabs-import/scripts/mytabs_cli.mjs validate score.tex
 
-<img width="300" alt="image" src="https://github.com/user-attachments/assets/a617af33-ba33-4022-b9d2-6fe96e11e85d" />
+# List, upload, or replace tabs on your its-mytabs server
+MYTABS_URL=http://localhost:47777 MYTABS_EMAIL=you@example.com MYTABS_PASSWORD=secret \
+  node skills/mytabs-import/scripts/mytabs_cli.mjs upload score.tex \
+  --title "Gran Vals" --artist "Francisco Tárrega"
+```
+
+---
 
 ## Environment Variables
 
-You can create a `.env` file to use these env vars.
-
 ```ini
-# (string) Server Host (Default: not set, bind to all interfaces)
+# Server host (default: all interfaces)
 MYTABS_HOST=
 
-# (string) Server Port (Default: 47777)
+# Server port (default: 47777)
 MYTABS_PORT=47777
 
-# (boolean) Whether to launch the browser when starting the app (Desktop only) (Default: true)
+# Launch browser automatically on startup (desktop only, default: true)
 MYTABS_LAUNCH_BROWSER=true
 ```
 
-## Keyboard Shortcuts
+---
 
-Tab Player Keyboard Shortcuts:
-
-| Key         | Description                                            | Since Version |
-| ----------- | ------------------------------------------------------ | ------------- |
-| Space       | Toggle Play / Pause                                    | Initial       |
-| Arrow Left  | Move cursor to the previous bar                        | 1.5.0         |
-| Arrow Right | Move cursor to the next bar                            | 1.5.0         |
-| Arrow Up    | Restart - Play from the start of the highlighted range | 1.5.0         |
-| S           | Play from the first bar containing notes (-2 offset)   | 1.5.0         |
-
-## Motivation
-
-A few months ago, I saw a music game called Rocksmith 2014 Remastered on sale on Steam. I bought it, grabbed my brother's abandoned bass, and started playing.
-
-I had 100+ hours in the game, and I loved it. However, I started to realize that I was just following the screen and hitting notes, I cannot actually do anything outside the game. So I decided to
-actually learn to play bass, learn how to read the tab.
-
-So I found many tools online such as `MuseScore`, `Soundslice`. Eventually, I subscribed to `Songsterr`, I absolutely love it, especial for its UI/UX. However, it is not perfect, many songs don't sync
-with youtube/audio source correctly, the cursor is confusing due to out-fo-sync issues. There is no manual sync feature. I have also looked into other tools like Soundslice, Guitar Pro 8, which offer
-sync tools, but they are hard to use. Since most of my favourite songs follow the bpm perfectly, I just want something that able to sync the first bar, and good to go.
-
-Plus, I am not a fan of subscription models.
-
-After searching, I could not find any open source projects that is similar to `Songsterr`, so I decided to make one for myself to learn bass.
-
-Don't forget to ⭐ this repo if you like it!
-
-## Side Notes
-
-The demo tab Hare no Hi ni (ハレの日に) by Reira Ushio (汐れいら), which is the ending song from the anime "The Fragrant Flower Blooms with Dignity" (薫る花は凛と咲く).
-
-Beautiful song, and I love the bass line.
-
-It was AI generated on Songsterr, and the bass tab was inaccurate, so I fixed it by my ear.
-
-Since I am a beginner, I re-arranged some parts (fewer slide) to make it easier to play. Hope you enjoy it too.
-
-Reddit post: https://www.reddit.com/r/selfhosted/comments/1nuisjc/i_built_a_selfhosted_guitarbass_tab_player
-
-## Free Resources
-
-- [Ultimate Guitar](https://www.ultimate-guitar.com/) - Some free tabs in *.gp format
-
-- [911Tabs](https://www.911tabs.com/) - Search engine for tabs
-- [MuseScore (Free Download filtered)](https://musescore.com/sheetmusic?instrument=72%2C73&recording_type=free-download) - Some free tabs in MusicXML format
-- [GProTab](https://gprotab.net/) - Free Guitar Pro tabs in *.gp format
-
-## Special Thanks
-
-- [AlphaTab](https://github.com/CoderLine/alphaTab) by [Daniel Kuschny](https://github.com/Danielku15) - The tab rendering engine
-
-## Development
-
-- Install Deno from https://deno.land/
-- Install dependencies:
+## Development & Testing
 
 ```bash
-# Install backend dependencies
+# Install backend & frontend dependencies
 deno install
+cd frontend && npm install
 
-# Install frontend dependencies
-cd frontend && deno install
-cd ..
+# Build frontend
+cd frontend && npm run build
 
-# Start development server (Hot Reload enabled)
+# Start dev server
 deno task dev
 ```
 
-## Release (Maintainers)
+Playwright E2E tests live in [`frontend/e2e/`](./frontend/e2e/) (including [`audio-sync-cursor.spec.ts`](./frontend/e2e/audio-sync-cursor.spec.ts)).
 
-Use the [Release workflow](https://github.com/louislam/its-mytabs/actions/workflows/release.yml) with a semver version greater than the latest one, or run the same script locally when Actions is
-unavailable:
+---
 
-```bash
-# Everything: Windows zip, Docker image, tag and GitHub release
-deno task release 1.8.0
+## Credits & Special Thanks
 
-# Or one step at a time
-deno task release 1.8.0 --check
-deno task release 1.8.0 --windows
-deno task release 1.8.0 --docker
-deno task release 1.8.0 --publish
-```
-
-Local runs need `docker login` for Docker Hub and ghcr.io, plus an authenticated `gh` CLI.
+- **[It's MyTabs](https://github.com/louislam/its-mytabs)** by [Louis Lam](https://github.com/louislam) — the original open-source project this fork is built on
+- **[alphaTab](https://github.com/CoderLine/alphaTab)** by [Daniel Kuschny](https://github.com/Danielku15) — the sheet music, tablature, and synthesizer engine
