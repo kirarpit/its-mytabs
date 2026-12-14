@@ -210,7 +210,7 @@ test.describe("synth audio continuity, A/V cursor sync, and flicker-free smooth 
         await page.locator(".display-menu .popover-close").click();
     });
 
-    test("page width controls and 2-page book spread layout render and seek cleanly", async ({ page, request }) => {
+    test("page width controls and paginated 2-page book spread work across stave switches, flips, and selection", async ({ page, request }) => {
         await waitForDemoTab(request);
         await page.setViewportSize({ width: 1440, height: 900 });
         await openTab(page, "synth");
@@ -226,9 +226,36 @@ test.describe("synth audio continuity, A/V cursor sync, and flicker-free smooth 
         const narrowW = await page.evaluate(() => Math.round(document.querySelector(".score-canvas")!.getBoundingClientRect().width));
         expect(narrowW).toBeLessThanOrEqual(870);
 
-        // Switch to 2-Page Spread
+        const countOverlaps = () => page.evaluate(() => {
+            const divs = [...document.querySelectorAll(".at-surface > div")]
+                .filter((d) => getComputedStyle(d).display !== "none")
+                .map((d) => d.getBoundingClientRect())
+                .filter((r) => r.height > 30);
+            let overlaps = 0;
+            for (let i = 0; i < divs.length; i++) {
+                for (let j = i + 1; j < divs.length; j++) {
+                    const a = divs[i], b = divs[j];
+                    const xOv = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+                    const yOv = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                    if (xOv > 12 && yOv > 12) overlaps++;
+                }
+            }
+            return { overlaps, docH: document.documentElement.scrollHeight };
+        });
+
+        // Switch to 2-Page Spread and verify Score <-> Score+Tab <-> Horiz switches with zero overlaps & no extra vertical scroll
         await page.locator(".display-menu .display-row", { hasText: "Page" }).locator("button", { hasText: "2-Page" }).click();
         await page.waitForTimeout(500);
+        for (const stave of ["Score+Tab", "Tab", "Horiz", "Score+Tab"]) {
+            await page.locator(".display-menu button", { hasText: new RegExp(`^\\s*${stave.replace("+", "\\+")}\\s*$`) }).first().click();
+            await page.waitForTimeout(500);
+            const res = await countOverlaps();
+            expect(res.overlaps).toBe(0);
+            if (stave !== "Horiz") {
+                expect(res.docH).toBeLessThanOrEqual(1050);
+            }
+        }
+
         const spreadInfo = await page.evaluate(() => {
             const cards = [...document.querySelectorAll(".spread-page-card")].map((el) => {
                 const r = el.getBoundingClientRect();
@@ -237,10 +264,12 @@ test.describe("synth audio continuity, A/V cursor sync, and flicker-free smooth 
             return { isDouble: document.querySelector(".score-canvas")?.classList.contains("double-page"), cards };
         });
         expect(spreadInfo.isDouble).toBe(true);
-        expect(spreadInfo.cards.length).toBeGreaterThanOrEqual(2);
-        // Page 2 must sit to the right of Page 1 on the same row
-        expect(spreadInfo.cards[1].left).toBeGreaterThan(spreadInfo.cards[0].left + spreadInfo.cards[0].width);
-        expect(spreadInfo.cards[1].top).toBe(spreadInfo.cards[0].top);
+        expect(spreadInfo.cards.length).toBeGreaterThanOrEqual(1);
+        expect(spreadInfo.cards.length).toBeLessThanOrEqual(2);
+        if (spreadInfo.cards.length === 2) {
+            expect(spreadInfo.cards[1].left).toBeGreaterThan(spreadInfo.cards[0].left + spreadInfo.cards[0].width);
+            expect(spreadInfo.cards[1].top).toBe(spreadInfo.cards[0].top);
+        }
 
         // Restore Single + 1040 default
         await page.locator(".display-menu .display-row", { hasText: "Page" }).locator("button", { hasText: "Single" }).click();

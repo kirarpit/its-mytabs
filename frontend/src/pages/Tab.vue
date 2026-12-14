@@ -2424,6 +2424,7 @@ export default defineComponent({
             const surface = el.querySelector(".at-surface");
             const main = el.querySelector(".at-main");
             const viewport = el.querySelector(".at-viewport");
+            const cursors = el.querySelector(".at-cursors");
             if (surface) {
                 for (const child of Array.from(surface.children)) {
                     if (child.tagName === "DIV") {
@@ -2442,6 +2443,7 @@ export default defineComponent({
                 }
                 if (main) main.style.height = "";
                 if (viewport) viewport.style.height = "";
+                if (cursors) cursors.style.height = "";
                 this.spreadPages = [];
                 this.spreadTotalHeight = 0;
                 this.totalPages = 0;
@@ -2525,8 +2527,10 @@ export default defineComponent({
                 }
                 const main = container.querySelector(".at-main");
                 const viewport = container.querySelector(".at-viewport");
+                const cursors = container.querySelector(".at-cursors");
                 if (main) main.style.height = "";
                 if (viewport) viewport.style.height = "";
+                if (cursors) cursors.style.height = "";
                 this._doublePageByIndex = new Map();
                 this._doublePageTransforms = [];
                 this.spreadPages = [];
@@ -2791,8 +2795,10 @@ export default defineComponent({
             const host = this.$refs.bassTabContainer;
             const main = host?.querySelector(".at-main");
             const viewport = host?.querySelector(".at-viewport");
+            const cursors = host?.querySelector(".at-cursors");
             if (main) main.style.height = spreadBoxH;
             if (viewport) viewport.style.height = spreadBoxH;
+            if (cursors) cursors.style.height = spreadBoxH;
 
             this._doublePageByIndex = newMap;
             this._doublePageTransforms = transforms;
