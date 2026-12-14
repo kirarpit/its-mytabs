@@ -2025,12 +2025,16 @@ export default defineComponent({
             const sampleRate = ctx.sampleRate || 44100;
             const outLatMs = (ctx.outputLatency || 0) * 1000;
             const baseLatMs = (ctx.baseLatency || 0) * 1000;
+            // Subtract alphaTab's visual update pipeline delay (worker postMessage +
+            // beginInvoke rAF frames: 2 frames in Smooth cursor mode, 1 frame in Snap mode)
+            // so the cursor crosses the exact center of the notehead bulb at speaker onset.
+            const renderPipelineMs = this.animatedCursor ? 35 : 18;
             if (out._audioNode) {
                 const bufMs = (4096 / sampleRate) * 1000;
-                return 2 * bufMs + baseLatMs + outLatMs;
+                return Math.max(0, 2 * bufMs + outLatMs - renderPipelineMs);
             }
             const quantumMs = (128 / sampleRate) * 1000;
-            return 2 * quantumMs + baseLatMs + outLatMs;
+            return Math.max(0, 2 * quantumMs + baseLatMs + outLatMs - renderPipelineMs);
         },
 
         startCursorSyncLoop() {
