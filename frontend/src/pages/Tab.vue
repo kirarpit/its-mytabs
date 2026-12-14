@@ -63,6 +63,9 @@ export default defineComponent({
             showAudioList: false,
             showDisplayMenu: false,
             currentModifiedTempo: 120,
+            cursorSyncRaf: null,
+            lastSynthPos: null,
+            origCursorUpdateTick: null,
             tab: {},
             playing: false,
             enableCountIn: false,
@@ -271,8 +274,10 @@ export default defineComponent({
                     this.api.play();
                 }
 
+                this.startCursorSyncLoop();
                 requestWakeLock();
             } else {
+                this.stopCursorSyncLoop();
                 countIn.cancel();
                 this.isCountingIn = false;
                 this.api.pause();
@@ -918,16 +923,36 @@ export default defineComponent({
 
                 this.applyFingeringSettings();
 
-                // Track live modified tempo and apply user Visual Sync Offset (ms) to cursor updates
+                // Track live modified tempo + AudioContext timestamp for sample-accurate cursor sync
                 this.api.playerPositionChanged.on((e) => {
-                    if (e && e.modifiedTempo > 0) {
+                    if (!e) {
+                        return;
+                    }
+                    if (e.modifiedTempo > 0) {
                         this.currentModifiedTempo = e.modifiedTempo;
                     }
+                    const ctx = this.api?.player?.output?.context;
+                    const cursorSpeed = e.originalTempo > 0 ? e.modifiedTempo / e.originalTempo : 1;
+                    this.lastSynthPos = {
+                        tick: e.currentTick,
+                        modifiedTempo: e.modifiedTempo > 0 ? e.modifiedTempo : this.currentModifiedTempo || 120,
+                        cursorSpeed,
+                        ctxTime: ctx ? ctx.currentTime : null,
+                        perfTime: performance.now(),
+                        isSeek: !!e.isSeek,
+                    };
                 });
 
                 if (typeof this.api._cursorUpdateTick === "function") {
                     const origCursorUpdateTick = this.api._cursorUpdateTick.bind(this.api);
+                    this.origCursorUpdateTick = origCursorUpdateTick;
                     this.api._cursorUpdateTick = (tick, stop, cursorSpeed, shouldScroll = false, forceUpdate = false) => {
+                        // During live synth playback, the 60fps AudioContext-synced rAF loop drives
+                        // cursor updates with full WebAudio buffer + hardware outputLatency compensation
+                        // so the cursor never leads the sound by 200ms+ in ScriptProcessor mode.
+                        if (this.currentAudio === "synth" && this.playing && !stop && !forceUpdate) {
+                            return;
+                        }
                         const offsetMs = this.setting.visualSyncOffsetMs || 0;
                         if (offsetMs !== 0 && this.playing && !stop && !forceUpdate) {
                             const bpm = this.currentModifiedTempo || 120;
@@ -1096,6 +1121,9 @@ export default defineComponent({
         },
 
         destroyContainer() {
+            this.stopCursorSyncLoop();
+            this.origCursorUpdateTick = null;
+            this.lastSynthPos = null;
             this.api?.destroy();
             this.api = undefined;
 
@@ -1945,6 +1973,72 @@ export default defineComponent({
             const val = Math.max(-150, Math.min(150, parseInt(ms, 10) || 0));
             this.setting.visualSyncOffsetMs = val;
             this.saveSetting();
+        },
+
+        /**
+         * Compute the WebAudio synth output pipeline lead (ms) between when alphaTab
+         * fires playerPositionChanged and when those samples actually leave the speakers.
+         * In ScriptProcessor mode (plain HTTP LAN), onaudioprocess writes 4096-frame buffers
+         * scheduled +1 buffer ahead (e.playbackTime = ctx.currentTime + B) and immediately
+         * reports all 4096 frames as played (+B), totaling 2*B + outputLatency (~220-350ms).
+         */
+        getWebAudioLatencyMs() {
+            if (this.currentAudio !== "synth" || !this.api?.player?.output) {
+                return 0;
+            }
+            const out = this.api.player.output;
+            const ctx = out.context;
+            if (!ctx) {
+                return 0;
+            }
+            const sampleRate = ctx.sampleRate || 44100;
+            const outLatMs = (ctx.outputLatency || 0) * 1000;
+            const baseLatMs = (ctx.baseLatency || 0) * 1000;
+            if (out._audioNode) {
+                const bufMs = (4096 / sampleRate) * 1000;
+                return 2 * bufMs + outLatMs;
+            }
+            const quantumMs = (128 / sampleRate) * 1000;
+            return 2 * quantumMs + baseLatMs + outLatMs;
+        },
+
+        startCursorSyncLoop() {
+            this.stopCursorSyncLoop();
+            this.lastSynthPos = null;
+
+            const step = () => {
+                if (!this.playing || !this.api) {
+                    this.cursorSyncRaf = null;
+                    return;
+                }
+                if (this.currentAudio === "synth" && this.lastSynthPos && this.origCursorUpdateTick && !this.lastSynthPos.isSeek) {
+                    const pos = this.lastSynthPos;
+                    const ctx = this.api.player?.output?.context;
+                    let elapsedMs = 0;
+                    if (ctx && pos.ctxTime !== null) {
+                        elapsedMs = Math.max(0, Math.min(150, (ctx.currentTime - pos.ctxTime) * 1000));
+                    } else {
+                        elapsedMs = Math.max(0, Math.min(150, performance.now() - pos.perfTime));
+                    }
+                    const totalLatencyMs = this.getWebAudioLatencyMs() + (this.setting.visualSyncOffsetMs || 0);
+                    const deltaMs = elapsedMs - totalLatencyMs;
+                    const bpm = pos.modifiedTempo || this.currentModifiedTempo || 120;
+                    const deltaTicks = Math.round((deltaMs * bpm * 960) / 60000);
+                    const minTick = Math.min(0, pos.tick);
+                    const correctedTick = Math.max(minTick, pos.tick + deltaTicks);
+                    this.origCursorUpdateTick(correctedTick, false, pos.cursorSpeed || 1, false, false);
+                }
+                this.cursorSyncRaf = requestAnimationFrame(step);
+            };
+
+            this.cursorSyncRaf = requestAnimationFrame(step);
+        },
+
+        stopCursorSyncLoop() {
+            if (this.cursorSyncRaf !== null) {
+                cancelAnimationFrame(this.cursorSyncRaf);
+                this.cursorSyncRaf = null;
+            }
         },
 
         toggleSolo(trackID) {
