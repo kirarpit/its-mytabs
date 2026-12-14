@@ -896,10 +896,10 @@ export default defineComponent({
                         enableAnimatedBeatCursor: this.animatedCursor,
                         enableUserInteraction: true,
                         outputMode: PlayerOutputMode.WebAudioAudioWorklets,
-                        // AlphaTab allocates Math.floor(ms * sampleRate / 1000 / 4096) buffers and
-                        // requests Math.floor(_bufferCount / 2) at a time; <186ms yields _bufferCount=1
-                        // (halfBufferCount=0) which deadlocks sample requests completely.
-                        bufferTimeInMilliseconds: 300,
+                        // Must be >= 500ms: ScriptProcessor reads 8192 interleaved stereo samples per
+                        // callback while each sampleRequest returns 4096 samples, so halfBufferCount
+                        // must be >= 2 (_bufferCount >= 5) to avoid 46ms sound / 46ms silence chopping.
+                        bufferTimeInMilliseconds: 500,
                         soundFont: "/soundfont/sonivox.sf2",
                         // Avoid initial scroll jump in scroll mode, which make it unable to see the title
                         scrollMode: ScrollMode.Off,
