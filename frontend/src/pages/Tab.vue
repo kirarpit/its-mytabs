@@ -155,16 +155,11 @@ export default defineComponent({
             isInitializingAudio: false, // Flag to prevent sync point clearing during audio init
             viewportWidth: typeof window !== "undefined" ? window.innerWidth : 1280,
             viewportHeight: typeof window !== "undefined" ? window.innerHeight : 800,
-            doublePageMap: new Map(),
-            doublePageTransforms: [],
             spreadPages: [],
             spreadTotalHeight: 0,
             currentSpread: 0,
             totalPages: 0,
             totalSpreads: 0,
-            _spreadLayoutCache: null,
-            _appliedBoundsLookup: null,
-            _lastHighlightBlocks: [],
         };
     },
     computed: {
@@ -2424,7 +2419,11 @@ export default defineComponent({
             if (!el) return;
             this._appliedBoundsLookup = null;
             this._spreadLayoutCache = null;
+            this._doublePageByIndex = new Map();
+            this._doublePageTransforms = [];
             const surface = el.querySelector(".at-surface");
+            const main = el.querySelector(".at-main");
+            const viewport = el.querySelector(".at-viewport");
             if (surface) {
                 for (const child of Array.from(surface.children)) {
                     if (child.tagName === "DIV") {
@@ -2439,9 +2438,10 @@ export default defineComponent({
                 el.style.width = "";
                 if (surface) {
                     surface.style.width = "";
+                    surface.style.height = "";
                 }
-                this.doublePageMap = new Map();
-                this.doublePageTransforms = [];
+                if (main) main.style.height = "";
+                if (viewport) viewport.style.height = "";
                 this.spreadPages = [];
                 this.spreadTotalHeight = 0;
                 this.totalPages = 0;
@@ -2451,34 +2451,34 @@ export default defineComponent({
         },
 
         getSystemOffset(beatBounds) {
-            if (!this.isDoublePageActive || !beatBounds) {
+            if (!this.isDoublePageActive || !beatBounds || !this._doublePageByIndex) {
                 return { dx: 0, dy: 0, visible: true };
             }
             const sys = beatBounds.barBounds?.masterBarBounds?.staffSystemBounds;
-            const t = sys ? this.doublePageMap.get(sys) : null;
+            const t = sys ? this._doublePageByIndex.get(sys.index) : null;
             return t
                 ? { dx: t.dx, dy: t.dy, visible: t.visible, spreadIdx: t.spreadIdx }
                 : { dx: 0, dy: 0, visible: true };
         },
 
         flipToBeatSpread(beatBounds) {
-            if (!this.isDoublePageActive || !beatBounds) return;
+            if (!this.isDoublePageActive || !beatBounds || !this._doublePageByIndex) return;
             const sys = beatBounds.barBounds?.masterBarBounds?.staffSystemBounds;
-            const t = sys ? this.doublePageMap.get(sys) : null;
+            const t = sys ? this._doublePageByIndex.get(sys.index) : null;
             if (t && t.spreadIdx !== this.currentSpread) {
-                this.goToSpread(t.spreadIdx, false);
+                this.goToSpread(t.spreadIdx, true);
             }
         },
 
         ensureBeatSpreadVisible(beatBounds) {
-            if (!this.isDoublePageActive || !beatBounds) {
+            if (!this.isDoublePageActive || !beatBounds || !this._doublePageByIndex) {
                 return { dx: 0, dy: 0, visible: true };
             }
             const sys = beatBounds.barBounds?.masterBarBounds?.staffSystemBounds;
-            const t = sys ? this.doublePageMap.get(sys) : null;
+            const t = sys ? this._doublePageByIndex.get(sys.index) : null;
             if (t && t.spreadIdx !== this.currentSpread && this.playing) {
-                this.goToSpread(t.spreadIdx, false);
-                const updated = this.doublePageMap.get(sys);
+                this.goToSpread(t.spreadIdx, true);
+                const updated = this._doublePageByIndex.get(sys.index);
                 if (updated) {
                     return { dx: updated.dx, dy: updated.dy, visible: updated.visible, spreadIdx: updated.spreadIdx };
                 }
@@ -2523,8 +2523,12 @@ export default defineComponent({
                         child.style.display = "inline-block";
                     }
                 }
-                this.doublePageMap = new Map();
-                this.doublePageTransforms = [];
+                const main = container.querySelector(".at-main");
+                const viewport = container.querySelector(".at-viewport");
+                if (main) main.style.height = "";
+                if (viewport) viewport.style.height = "";
+                this._doublePageByIndex = new Map();
+                this._doublePageTransforms = [];
                 this.spreadPages = [];
                 this.spreadTotalHeight = 0;
                 this.totalPages = 0;
@@ -2661,7 +2665,7 @@ export default defineComponent({
             const origGetBeatAtPos = lookup.getBeatAtPos.bind(lookup);
             lookup._origGetBeatAtPos = origGetBeatAtPos;
             lookup.getBeatAtPos = (x, y) => {
-                for (const t of this.doublePageTransforms) {
+                for (const t of this._doublePageTransforms || []) {
                     if (!t.visible) continue;
                     if (x >= t.targetX && x <= t.targetX + t.targetW && y >= t.targetY && y <= t.targetY + t.targetH) {
                         return origGetBeatAtPos(x - t.dx, y - t.dy);
@@ -2670,7 +2674,7 @@ export default defineComponent({
                 return undefined;
             };
 
-            this.goToSpread(targetSpread, false);
+            this.goToSpread(targetSpread, true);
         },
 
         /**
@@ -2747,7 +2751,7 @@ export default defineComponent({
                             targetW: colWidth,
                             targetH: blk.height,
                         };
-                        newMap.set(blk.sys, t);
+                        newMap.set(blk.sys.index, t);
                         transforms.push(t);
                         localY += blk.height;
                     }
@@ -2781,11 +2785,17 @@ export default defineComponent({
                 }
             }
 
+            const spreadBoxH = `${totalSpreadH + 28}px`;
             surface.style.width = `${totalWidth}px`;
-            surface.style.height = `${totalSpreadH + 28}px`;
+            surface.style.height = spreadBoxH;
+            const host = this.$refs.bassTabContainer;
+            const main = host?.querySelector(".at-main");
+            const viewport = host?.querySelector(".at-viewport");
+            if (main) main.style.height = spreadBoxH;
+            if (viewport) viewport.style.height = spreadBoxH;
 
-            this.doublePageMap = newMap;
-            this.doublePageTransforms = transforms;
+            this._doublePageByIndex = newMap;
+            this._doublePageTransforms = transforms;
             this.spreadPages = pageFrames;
             this.spreadTotalHeight = totalSpreadH;
 
@@ -2804,10 +2814,11 @@ export default defineComponent({
         },
 
         /**
-         * Translate alphaTab's .at-selection highlight boxes into the visible 2-page spread.
+         * Translate alphaTab's .at-selection highlight boxes (ScalableHtmlElementContainer
+         * using CSS transform translate + scale) into the visible 2-page spread.
          */
         applyDoublePageSelection() {
-            if (!this.isDoublePageActive || !this.api?.boundsLookup) return;
+            if (!this.isDoublePageActive || !this.api?.boundsLookup || !this._doublePageByIndex) return;
             const wrapper = this.api._selectionWrapper?.element;
             if (!wrapper) return;
             const els = Array.from(wrapper.children);
@@ -2829,15 +2840,12 @@ export default defineComponent({
                         matchedSys = sys;
                     }
                 }
-                const t = matchedSys ? this.doublePageMap.get(matchedSys) : null;
+                const t = matchedSys ? this._doublePageByIndex.get(matchedSys.index) : null;
                 if (!t || !t.visible) {
                     el.style.display = "none";
                 } else {
                     el.style.display = "block";
-                    el.style.left = `${b.x + t.dx}px`;
-                    el.style.top = `${b.y + t.dy}px`;
-                    el.style.width = `${b.w}px`;
-                    el.style.height = `${b.h}px`;
+                    el.style.transform = `translate(${b.x + t.dx}px, ${b.y + t.dy}px) scale(${b.w / 100}, ${b.h / 100})`;
                 }
             }
         },
