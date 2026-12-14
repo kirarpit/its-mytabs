@@ -2117,30 +2117,33 @@ export default defineComponent({
 
                     this.origCursorUpdateTick(correctedTick, false, pos.cursorSpeed || 1, false, false);
 
-                    // In Smooth mode, position the beat cursor directly at 60fps from correctedTick
-                    // instead of relying on alphaTab's per-beat CSS transitions.
-                    if (this.animatedCursor && this.api._beatCursor && this.api._currentBeat && this.api._currentBeatBounds) {
+                    // In Smooth mode, position the beat cursor directly at 60fps from correctedTick.
+                    // Always look up beatBounds from lookup.beat directly (not api._currentBeatBounds,
+                    // which alphaTab updates asynchronously inside beginInvoke 1 frame later!).
+                    if (this.animatedCursor && this.api._beatCursor && this.api._currentBeat && this.api.boundsLookup) {
                         const lookup = this.api._currentBeat;
-                        const beatBounds = this.api._currentBeatBounds;
-                        const barBoundings = beatBounds.barBounds.masterBarBounds;
-                        const barBounds = barBoundings.visualBounds;
-                        let nextBeatX = beatBounds.realBounds.x + beatBounds.realBounds.w;
-                        const nextBeat = lookup.nextBeat?.beat;
-                        if (nextBeat && this.api.boundsLookup) {
-                            const nextBounds = this.api.boundsLookup.findBeat(nextBeat);
-                            if (
-                                nextBounds &&
-                                nextBounds.barBounds.masterBarBounds.staffSystemBounds === barBoundings.staffSystemBounds
-                            ) {
-                                nextBeatX = nextBounds.onNotesX;
+                        const beatBounds = this.api.boundsLookup.findBeat(lookup.beat);
+                        if (beatBounds) {
+                            const barBoundings = beatBounds.barBounds.masterBarBounds;
+                            const barBounds = barBoundings.visualBounds;
+                            let nextBeatX = beatBounds.realBounds.x + beatBounds.realBounds.w;
+                            const nextBeat = lookup.nextBeat?.beat;
+                            if (nextBeat) {
+                                const nextBounds = this.api.boundsLookup.findBeat(nextBeat);
+                                if (
+                                    nextBounds &&
+                                    nextBounds.barBounds.masterBarBounds.staffSystemBounds === barBoundings.staffSystemBounds
+                                ) {
+                                    nextBeatX = nextBounds.onNotesX;
+                                }
                             }
+                            const ratio = lookup.tickDuration > 0
+                                ? Math.max(0, Math.min(1, (correctedTick - lookup.start) / lookup.tickDuration))
+                                : 0;
+                            const x = beatBounds.onNotesX + (nextBeatX - beatBounds.onNotesX) * ratio;
+                            this.api._beatCursor.stopAnimation();
+                            this.api._beatCursor.setBounds(x, barBounds.y, 1, barBounds.h);
                         }
-                        const ratio = lookup.tickDuration > 0
-                            ? Math.max(0, Math.min(1, (correctedTick - lookup.start) / lookup.tickDuration))
-                            : 0;
-                        const x = beatBounds.onNotesX + (nextBeatX - beatBounds.onNotesX) * ratio;
-                        this.api._beatCursor.stopAnimation();
-                        this.api._beatCursor.setBounds(x, barBounds.y, 1, barBounds.h);
                     }
                 }
                 this.cursorSyncRaf = requestAnimationFrame(step);
