@@ -27,8 +27,9 @@ const alphaTab = await import("@coderline/alphatab");
 const { FingeringMode, LayoutMode, NotationElement, PlayerOutputMode, ScrollMode, StaveProfile } = alphaTab;
 
 const ZOOM_STEPS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5];
+const SPEED_PRESETS = [50, 60, 70, 75, 80, 90, 100, 110, 125];
 
-const speedActionBuffer = new ActionBuffer(1000);
+const speedActionBuffer = new ActionBuffer(150);
 const syncOffsetYoutubeActionBuffer = new ActionBuffer(200);
 const syncOffsetAudioActionBuffer = new ActionBuffer(200);
 
@@ -62,6 +63,8 @@ export default defineComponent({
             showTrackList: false,
             showAudioList: false,
             showDisplayMenu: false,
+            showSpeedMenu: false,
+            speedPresets: SPEED_PRESETS,
             currentModifiedTempo: 120,
             cursorSyncRaf: null,
             lastSynthPos: null,
@@ -470,6 +473,15 @@ export default defineComponent({
                         const menu = this.$refs.displayMenu;
                         if (sel && menu && !sel.contains(e.target) && !menu.contains(e.target)) {
                             this.showDisplayMenu = false;
+                        }
+                    }
+
+                    // Speed popover
+                    if (this.showSpeedMenu) {
+                        const sel = this.$refs.speedSelector;
+                        const menu = this.$refs.speedMenu;
+                        if (sel && menu && !sel.contains(e.target) && !menu.contains(e.target)) {
+                            this.showSpeedMenu = false;
                         }
                     }
                 } catch (err) {
@@ -1744,14 +1756,22 @@ export default defineComponent({
                 this.showTrackList = !this.showTrackList;
                 this.showAudioList = false;
                 this.showDisplayMenu = false;
+                this.showSpeedMenu = false;
             } else if (type === "audio") {
                 this.showAudioList = !this.showAudioList;
                 this.showTrackList = false;
                 this.showDisplayMenu = false;
+                this.showSpeedMenu = false;
             } else if (type === "display") {
                 this.showDisplayMenu = !this.showDisplayMenu;
                 this.showTrackList = false;
                 this.showAudioList = false;
+                this.showSpeedMenu = false;
+            } else if (type === "speed") {
+                this.showSpeedMenu = !this.showSpeedMenu;
+                this.showTrackList = false;
+                this.showAudioList = false;
+                this.showDisplayMenu = false;
             }
         },
 
@@ -1759,6 +1779,17 @@ export default defineComponent({
             this.showTrackList = false;
             this.showAudioList = false;
             this.showDisplayMenu = false;
+            this.showSpeedMenu = false;
+        },
+
+        setSpeed(val) {
+            const num = Math.max(20, Math.min(1000, Math.round(Number(val) || 100)));
+            this.speed = num;
+        },
+
+        stepSpeed(delta) {
+            const cur = Number(this.speed) || 100;
+            this.setSpeed(cur + delta);
         },
 
         saveSetting() {
@@ -1996,7 +2027,7 @@ export default defineComponent({
             const baseLatMs = (ctx.baseLatency || 0) * 1000;
             if (out._audioNode) {
                 const bufMs = (4096 / sampleRate) * 1000;
-                return 2 * bufMs + outLatMs;
+                return 2 * bufMs + baseLatMs + outLatMs;
             }
             const quantumMs = (128 / sampleRate) * 1000;
             return 2 * quantumMs + baseLatMs + outLatMs;
@@ -2327,17 +2358,36 @@ export default defineComponent({
                         <span class="dock-label compact-hide">Metronome</span>
                     </button>
 
-                    <div class="speed-pill select-percentage" title="Playback speed (%)">
-                        <input
-                            type="number"
-                            class="speed-input"
-                            min="20"
-                            max="1000"
-                            step="5"
-                            v-model.number="speed"
-                            aria-label="Playback speed percentage"
-                        />
-                        <span class="speed-unit">%</span>
+                    <div class="speed-control selector" ref="speedSelector" title="Playback speed (-5% / presets / +5%)">
+                        <button
+                            type="button"
+                            class="speed-step-btn"
+                            @click="stepSpeed(-5)"
+                            :disabled="speed <= 20"
+                            aria-label="Decrease speed 5%"
+                            title="Slower (-5%)"
+                        >
+                            <font-awesome-icon :icon='["fas", "minus"]' />
+                        </button>
+                        <button
+                            type="button"
+                            class="button speed-value"
+                            :class="{ active: showSpeedMenu || speed !== 100 }"
+                            @click='showList("speed")'
+                            title="Open speed presets &amp; slider"
+                        >
+                            {{ speed }}%
+                        </button>
+                        <button
+                            type="button"
+                            class="speed-step-btn"
+                            @click="stepSpeed(5)"
+                            :disabled="speed >= 1000"
+                            aria-label="Increase speed 5%"
+                            title="Faster (+5%)"
+                        >
+                            <font-awesome-icon :icon='["fas", "plus"]' />
+                        </button>
                     </div>
                 </div>
 
@@ -2518,6 +2568,71 @@ export default defineComponent({
                         <font-awesome-icon :icon='["fas", "plus"]' />
                         Add YouTube or Audio File...
                     </router-link>
+                </div>
+            </div>
+
+            <!-- Speed Popover -->
+            <div class="speed-menu list popover-card" v-if="showSpeedMenu" ref="speedMenu">
+                <div class="list-header">
+                    <span class="list-title">Playback Speed</span>
+                    <div class="d-flex align-items-center gap-2">
+                        <button
+                            type="button"
+                            v-if="speed !== 100"
+                            class="reset-offset-btn"
+                            @click="setSpeed(100)"
+                            title="Reset speed to 100%"
+                        >
+                            Reset
+                        </button>
+                        <button type="button" class="popover-close" @click="showSpeedMenu = false" aria-label="Close">
+                            <font-awesome-icon :icon='["fas", "xmark"]' />
+                        </button>
+                    </div>
+                </div>
+
+                <div class="popover-body">
+                    <div class="speed-section">
+                        <div class="speed-slider-row">
+                            <input
+                                type="range"
+                                class="form-range speed-slider"
+                                min="25"
+                                max="150"
+                                step="5"
+                                :value="Math.max(25, Math.min(150, speed))"
+                                @input="setSpeed($event.target.value)"
+                                aria-label="Playback speed slider"
+                            />
+                            <div class="select-percentage speed-custom-box">
+                                <input
+                                    type="number"
+                                    class="speed-custom-input"
+                                    min="20"
+                                    max="1000"
+                                    step="1"
+                                    v-model.number="speed"
+                                    aria-label="Playback speed percentage"
+                                />
+                                <span class="speed-unit">%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="speed-section">
+                        <div class="speed-presets-grid">
+                            <button
+                                type="button"
+                                v-for="p in speedPresets"
+                                :key="p"
+                                class="speed-preset-chip"
+                                :class="{ active: speed === p }"
+                                @click="setSpeed(p)"
+                            >
+                                {{ p }}%
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -3056,31 +3171,106 @@ $youtube-height: 200px;
     white-space: nowrap;
 }
 
-// Speed
-.speed-pill {
+// Speed stepper pill (matches Zoom control)
+.speed-control {
     display: inline-flex;
     align-items: center;
     height: 28px;
-    padding: 0 7px;
-    gap: 2px;
     border-radius: var(--radius-sm);
     background-color: var(--bg-subtle);
     border: 1px solid var(--border-subtle);
-    font-size: 0.78rem;
-    color: var(--text-secondary);
+    overflow: hidden;
 
-    &:focus-within {
-        border-color: var(--text-secondary);
+    button {
+        height: 100%;
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        font-size: 0.74rem;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+
+        &:hover:not(:disabled) {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+        }
     }
 
-    .speed-input {
-        width: 40px;
+    .speed-step-btn {
+        width: 24px;
+    }
+
+    .speed-value {
+        min-width: 44px;
+        padding: 0 5px;
+        font-weight: 600;
+        color: var(--text-primary);
+        font-variant-numeric: tabular-nums;
+        border-left: 1px solid var(--border-subtle);
+        border-right: 1px solid var(--border-subtle);
+
+        &.active {
+            background-color: var(--accent-soft);
+            color: var(--text-primary);
+        }
+    }
+}
+
+.speed-menu {
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 268px;
+    max-width: min(300px, calc(100vw - 24px));
+
+    .speed-section {
+        padding: 9px 11px;
+        border-bottom: 1px solid var(--border-subtle);
+
+        &:last-child {
+            border-bottom: none;
+        }
+    }
+
+    .speed-slider-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .speed-slider {
+        flex: 1;
+        margin: 0;
+        height: 16px;
+        accent-color: var(--btn-primary-bg);
+    }
+
+    .speed-custom-box {
+        display: inline-flex;
+        align-items: center;
+        height: 26px;
+        padding: 0 6px;
+        gap: 2px;
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-app);
+        border: 1px solid var(--border-strong);
+        font-size: 0.78rem;
+        color: var(--text-muted);
+    }
+
+    .speed-custom-input {
+        width: 38px;
         background: transparent;
         border: none;
         outline: none;
         color: var(--text-primary);
         font-weight: 600;
-        font-size: 0.8rem;
         text-align: right;
         font-variant-numeric: tabular-nums;
         padding: 0;
@@ -3093,8 +3283,34 @@ $youtube-height: 200px;
         }
     }
 
-    .speed-unit {
-        color: var(--text-muted);
+    .speed-presets-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 4px;
+    }
+
+    .speed-preset-chip {
+        height: 26px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-app);
+        color: var(--text-secondary);
+        font-size: 0.76rem;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        cursor: pointer;
+
+        &:hover {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &.active {
+            background-color: var(--btn-primary-bg);
+            border-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
+            font-weight: 600;
+        }
     }
 }
 
@@ -3547,12 +3763,14 @@ $youtube-height: 200px;
         max-width: 96px;
     }
 
-    .speed-pill .speed-input {
-        width: 36px;
-    }
-
+    .speed-control .speed-value,
     .zoom-control .zoom-value {
         min-width: 38px;
+    }
+
+    .speed-control .speed-step-btn,
+    .zoom-control .zoom-btn {
+        width: 22px;
     }
 }
 
