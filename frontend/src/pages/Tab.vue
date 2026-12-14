@@ -114,7 +114,7 @@ export default defineComponent({
                 }
                 const isEditable =
                     el &&
-                    (el.tagName === "INPUT" ||
+                    ((el.tagName === "INPUT" && el.type !== "range") ||
                         el.tagName === "TEXTAREA" ||
                         el.tagName === "SELECT" ||
                         el.isContentEditable);
@@ -3258,7 +3258,8 @@ export default defineComponent({
             if (!force && !this.hasRestoredPosition) {
                 return;
             }
-            const clean = Math.max(0, Math.round(Number(tick) || 0));
+            const raw = Math.max(0, Math.round(Number(tick) || 0));
+            const clean = raw <= 10 ? 0 : raw;
             this.setConfig("lastTick", clean);
         },
 
@@ -3302,7 +3303,7 @@ export default defineComponent({
             }
             const savedTick = Number(this.getConfig("lastTick", 0));
             this.hasRestoredPosition = true;
-            if (!Number.isFinite(savedTick) || savedTick <= 0) {
+            if (!Number.isFinite(savedTick) || savedTick <= 10) {
                 return;
             }
 
@@ -4122,7 +4123,7 @@ export default defineComponent({
                             type="button"
                             v-if="speed !== 100"
                             class="reset-offset-btn"
-                            @click="setSpeed(100)"
+                            @click.stop="setSpeed(100)"
                             title="Reset speed to 100%"
                         >
                             Reset
@@ -4438,7 +4439,7 @@ export default defineComponent({
                                     type="button"
                                     v-if="(setting.visualSyncOffsetMs || 0) !== 0"
                                     class="reset-offset-btn"
-                                    @click="setVisualSyncOffset(0)"
+                                    @click.stop="setVisualSyncOffset(0)"
                                     title="Reset offset to 0 ms"
                                 >
                                     Reset
@@ -5697,7 +5698,7 @@ $youtube-height: 200px;
 // ============================================================
 .tex-editor-drawer {
     position: fixed;
-    top: var(--nav-height, 44px);
+    top: calc(var(--nav-height, 42px) + 37px);
     right: 0;
     bottom: calc(#{$toolbar-height} + env(safe-area-inset-bottom, 0px));
     width: min(440px, 44vw);
