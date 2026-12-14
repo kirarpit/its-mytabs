@@ -2061,6 +2061,33 @@ export default defineComponent({
                     const minTick = Math.min(0, pos.tick);
                     const correctedTick = Math.max(minTick, pos.tick + deltaTicks);
                     this.origCursorUpdateTick(correctedTick, false, pos.cursorSpeed || 1, false, false);
+
+                    // In Smooth mode, position the beat cursor directly at 60fps from correctedTick
+                    // instead of relying on alphaTab's per-beat CSS transitions (which add 2 rAF
+                    // frames of beginInvoke lag and overshoot across anacrusis / tempo boundaries).
+                    if (this.animatedCursor && this.api._beatCursor && this.api._currentBeat && this.api._currentBeatBounds) {
+                        const lookup = this.api._currentBeat;
+                        const beatBounds = this.api._currentBeatBounds;
+                        const barBoundings = beatBounds.barBounds.masterBarBounds;
+                        const barBounds = barBoundings.visualBounds;
+                        let nextBeatX = beatBounds.realBounds.x + beatBounds.realBounds.w;
+                        const nextBeat = lookup.nextBeat?.beat;
+                        if (nextBeat && this.api.boundsLookup) {
+                            const nextBounds = this.api.boundsLookup.findBeat(nextBeat);
+                            if (
+                                nextBounds &&
+                                nextBounds.barBounds.masterBarBounds.staffSystemBounds === barBoundings.staffSystemBounds
+                            ) {
+                                nextBeatX = nextBounds.onNotesX;
+                            }
+                        }
+                        const ratio = lookup.tickDuration > 0
+                            ? Math.max(0, Math.min(1, (correctedTick - lookup.start) / lookup.tickDuration))
+                            : 0;
+                        const x = beatBounds.onNotesX + (nextBeatX - beatBounds.onNotesX) * ratio;
+                        this.api._beatCursor.stopAnimation();
+                        this.api._beatCursor.setBounds(x, barBounds.y, 1, barBounds.h);
+                    }
                 }
                 this.cursorSyncRaf = requestAnimationFrame(step);
             };
@@ -2846,6 +2873,10 @@ export default defineComponent({
                             :value="setting.visualSyncOffsetMs || 0"
                             @input="setVisualSyncOffset($event.target.value)"
                         />
+                        <div class="d-flex justify-content-between sync-hints">
+                            <span>−150ms (cursor right)</span>
+                            <span>+250ms (cursor left)</span>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -3694,6 +3725,12 @@ $youtube-height: 200px;
         margin: 4px 0 0;
         height: 16px;
         accent-color: var(--btn-primary-bg);
+    }
+
+    .sync-hints {
+        font-size: 0.68rem;
+        color: var(--text-muted);
+        margin-top: 2px;
     }
 }
 
