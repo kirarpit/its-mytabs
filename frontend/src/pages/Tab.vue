@@ -140,6 +140,12 @@ export default defineComponent({
                     } else if (e.code === "KeyM") {
                         e.preventDefault();
                         this.toggleMasterMute();
+                    } else if (this.isDoublePageActive && (e.code === "PageDown" || e.key === "]")) {
+                        e.preventDefault();
+                        this.nextSpread();
+                    } else if (this.isDoublePageActive && (e.code === "PageUp" || e.key === "[")) {
+                        e.preventDefault();
+                        this.prevSpread();
                     }
                 }
             },
@@ -153,6 +159,12 @@ export default defineComponent({
             doublePageTransforms: [],
             spreadPages: [],
             spreadTotalHeight: 0,
+            currentSpread: 0,
+            totalPages: 0,
+            totalSpreads: 0,
+            _spreadLayoutCache: null,
+            _appliedBoundsLookup: null,
+            _lastHighlightBlocks: [],
         };
     },
     computed: {
@@ -229,8 +241,17 @@ export default defineComponent({
             return this.setting.pageLayout === "double" && this.canUseDoublePage;
         },
 
+        spreadLabel() {
+            if (this.totalPages <= 0) return "";
+            const left = this.currentSpread * 2 + 1;
+            const right = Math.min(this.totalPages, left + 1);
+            return left === right
+                ? `Page ${left} / ${this.totalPages}`
+                : `Pages ${left}–${right} / ${this.totalPages}`;
+        },
+
         doublePageMetrics() {
-            const gutter = 32;
+            const gutter = 28;
             const spreadWidth = Math.min(Math.max(960, this.viewportWidth - 36), 1680);
             const colWidth = Math.floor((spreadWidth - gutter) / 2);
             return {
@@ -1011,6 +1032,7 @@ export default defineComponent({
                         //tracks: [trackID],
                         fontDirectory: "/font/",
                         engine: "html5",
+                        enableLazyLoading: false,
                     },
                     player: {
                         enablePlayer: true,
@@ -1073,27 +1095,45 @@ export default defineComponent({
                     placeBarCursor: (barCursor, beatBounds) => {
                         const barBounds = beatBounds.barBounds.masterBarBounds.visualBounds;
                         const off = this.getSystemOffset(beatBounds);
+                        if (this.isDoublePageActive && off.visible === false) {
+                            barCursor.setBounds(-9999, -9999, 0, 0);
+                            return;
+                        }
                         barCursor.setBounds(barBounds.x + off.dx, barBounds.y + off.dy, barBounds.w, barBounds.h);
                     },
                     placeBeatCursor: (beatCursor, beatBounds, startBeatX) => {
                         if (this.currentAudio === "synth" && this.playing && this.animatedCursor) {
                             return;
                         }
-                        const off = this.getSystemOffset(beatBounds);
-                        if (this.isDoublePageActive || !this.api?._defaultCursorHandler) {
+                        if (this.isDoublePageActive) {
+                            const off = this.ensureBeatSpreadVisible(beatBounds);
+                            if (off.visible === false) {
+                                beatCursor.stopAnimation();
+                                beatCursor.setBounds(-9999, -9999, 0, 0);
+                                return;
+                            }
                             const barBounds = beatBounds.barBounds.masterBarBounds.visualBounds;
                             beatCursor.stopAnimation();
                             beatCursor.setBounds(startBeatX + off.dx, barBounds.y + off.dy, 1, barBounds.h);
-                        } else {
+                        } else if (this.api?._defaultCursorHandler) {
                             this.api._defaultCursorHandler.placeBeatCursor(beatCursor, beatBounds, startBeatX);
+                        } else {
+                            const barBounds = beatBounds.barBounds.masterBarBounds.visualBounds;
+                            beatCursor.stopAnimation();
+                            beatCursor.setBounds(startBeatX, barBounds.y, 1, barBounds.h);
                         }
                     },
                     transitionBeatCursor: (beatCursor, beatBounds, startBeatX, nextBeatX, duration, cursorMode) => {
                         if (this.currentAudio === "synth" && this.playing && this.animatedCursor) {
                             return;
                         }
-                        const off = this.getSystemOffset(beatBounds);
                         if (this.isDoublePageActive) {
+                            const off = this.ensureBeatSpreadVisible(beatBounds);
+                            if (off.visible === false) {
+                                beatCursor.stopAnimation();
+                                beatCursor.setBounds(-9999, -9999, 0, 0);
+                                return;
+                            }
                             const barBounds = beatBounds.barBounds.masterBarBounds.visualBounds;
                             beatCursor.stopAnimation();
                             beatCursor.setBounds(startBeatX + off.dx, barBounds.y + off.dy, 1, barBounds.h);
@@ -1113,8 +1153,41 @@ export default defineComponent({
                     },
                 };
 
+                // In 2-Page book mode, flip pages automatically instead of scrolling vertically.
+                // In Single Page mode, delegate cleanly to alphaTab's native scroll handler.
+                this.api.customScrollHandler = {
+                    forceScrollTo: (beatBounds) => {
+                        if (this.isDoublePageActive) {
+                            this.flipToBeatSpread(beatBounds);
+                        } else if (this.api?._defaultScrollHandler) {
+                            this.api._defaultScrollHandler.forceScrollTo(beatBounds);
+                        }
+                    },
+                    onBeatCursorUpdating: (startBeat, endBeat, cursorMode, startX, endX, duration) => {
+                        if (this.isDoublePageActive) {
+                            this.flipToBeatSpread(startBeat);
+                        } else if (this.api?._defaultScrollHandler) {
+                            this.api._defaultScrollHandler.onBeatCursorUpdating(
+                                startBeat,
+                                endBeat,
+                                cursorMode,
+                                startX,
+                                endX,
+                                duration,
+                            );
+                        }
+                    },
+                };
+
                 this.api.postRenderFinished.on(() => {
                     this.applyDoublePageLayout();
+                });
+
+                this.api.playbackRangeHighlightChanged.on((e) => {
+                    this._lastHighlightBlocks = e?.highlightBlocks || [];
+                    if (this.isDoublePageActive) {
+                        this.applyDoublePageSelection();
+                    }
                 });
 
                 // Guard against alphaTab 1.8.4 bug where a plain click leaves _selectionStart
@@ -1150,7 +1223,11 @@ export default defineComponent({
                 window.api = this.api;
 
                 // Custom selection handles + "click keeps the selection" behavior
-                this.selectionController = setupSelection(this.$refs.bassTabContainer, this.api);
+                this.selectionController = setupSelection(
+                    this.$refs.bassTabContainer,
+                    this.api,
+                    (beatBounds) => this.getSystemOffset(beatBounds),
+                );
 
                 // Used for showing/hiding the "Restart" button
                 this.api.playbackRangeChanged.on(() => {
@@ -2295,6 +2372,7 @@ export default defineComponent({
                 this.overrideHiddenStaves(this.api.score);
             }
 
+            this.syncContainerWidthForLayout();
             this.api.updateSettings();
             this.api.render();
         },
@@ -2344,31 +2422,89 @@ export default defineComponent({
         syncContainerWidthForLayout() {
             const el = this.$refs.bassTabContainer;
             if (!el) return;
+            this._appliedBoundsLookup = null;
+            this._spreadLayoutCache = null;
+            const surface = el.querySelector(".at-surface");
+            if (surface) {
+                for (const child of Array.from(surface.children)) {
+                    if (child.tagName === "DIV") {
+                        child.style.display = "inline-block";
+                    }
+                }
+            }
             if (this.isDoublePageActive) {
                 const { colWidth } = this.doublePageMetrics;
                 el.style.width = `${colWidth}px`;
             } else {
                 el.style.width = "";
+                if (surface) {
+                    surface.style.width = "";
+                }
                 this.doublePageMap = new Map();
                 this.doublePageTransforms = [];
                 this.spreadPages = [];
                 this.spreadTotalHeight = 0;
+                this.totalPages = 0;
+                this.totalSpreads = 0;
+                this.currentSpread = 0;
             }
         },
 
         getSystemOffset(beatBounds) {
             if (!this.isDoublePageActive || !beatBounds) {
-                return { dx: 0, dy: 0 };
+                return { dx: 0, dy: 0, visible: true };
             }
             const sys = beatBounds.barBounds?.masterBarBounds?.staffSystemBounds;
             const t = sys ? this.doublePageMap.get(sys) : null;
-            return t ? { dx: t.dx, dy: t.dy } : { dx: 0, dy: 0 };
+            return t
+                ? { dx: t.dx, dy: t.dy, visible: t.visible, spreadIdx: t.spreadIdx }
+                : { dx: 0, dy: 0, visible: true };
+        },
+
+        flipToBeatSpread(beatBounds) {
+            if (!this.isDoublePageActive || !beatBounds) return;
+            const sys = beatBounds.barBounds?.masterBarBounds?.staffSystemBounds;
+            const t = sys ? this.doublePageMap.get(sys) : null;
+            if (t && t.spreadIdx !== this.currentSpread) {
+                this.goToSpread(t.spreadIdx, false);
+            }
+        },
+
+        ensureBeatSpreadVisible(beatBounds) {
+            if (!this.isDoublePageActive || !beatBounds) {
+                return { dx: 0, dy: 0, visible: true };
+            }
+            const sys = beatBounds.barBounds?.masterBarBounds?.staffSystemBounds;
+            const t = sys ? this.doublePageMap.get(sys) : null;
+            if (t && t.spreadIdx !== this.currentSpread && this.playing) {
+                this.goToSpread(t.spreadIdx, false);
+                const updated = this.doublePageMap.get(sys);
+                if (updated) {
+                    return { dx: updated.dx, dy: updated.dy, visible: updated.visible, spreadIdx: updated.spreadIdx };
+                }
+            }
+            return t
+                ? { dx: t.dx, dy: t.dy, visible: t.visible, spreadIdx: t.spreadIdx }
+                : { dx: 0, dy: 0, visible: true };
+        },
+
+        prevSpread() {
+            if (this.currentSpread > 0) {
+                this.goToSpread(this.currentSpread - 1, true);
+            }
+        },
+
+        nextSpread() {
+            if (this.currentSpread < this.totalSpreads - 1) {
+                this.goToSpread(this.currentSpread + 1, true);
+            }
         },
 
         /**
-         * Reposition alphaTab's per-system SVG divs into a crisp 2-page book spread
-         * (Page 1 left | Page 2 right, then Spread 2: Page 3 | Page 4, ...), and wrap
-         * boundsLookup.getBeatAtPos so clicking notes on either page seeks accurately.
+         * Build paginated 2-page book spreads from alphaTab's fresh single-column render.
+         * Never caches stale div coordinates across re-renders (alphaTab reuses DOM divs
+         * on Score <-> Score+Tab / Zoom / Bars / Theme switches and writes fresh styles
+         * before postRenderFinished).
          */
         applyDoublePageLayout() {
             const container = this.$refs.bassTabContainer;
@@ -2382,10 +2518,25 @@ export default defineComponent({
             }
 
             if (!this.isDoublePageActive) {
+                for (const child of Array.from(surface.children)) {
+                    if (child.tagName === "DIV") {
+                        child.style.display = "inline-block";
+                    }
+                }
                 this.doublePageMap = new Map();
                 this.doublePageTransforms = [];
                 this.spreadPages = [];
                 this.spreadTotalHeight = 0;
+                this.totalPages = 0;
+                this.totalSpreads = 0;
+                this._spreadLayoutCache = null;
+                this._appliedBoundsLookup = null;
+                return;
+            }
+
+            // Avoid double-transforming the exact same render pass
+            if (this._appliedBoundsLookup === lookup && this._spreadLayoutCache) {
+                this.goToSpread(this.currentSpread, false);
                 return;
             }
 
@@ -2395,18 +2546,13 @@ export default defineComponent({
             const { colWidth, gutter, totalWidth } = this.doublePageMetrics;
             const children = Array.from(surface.children).filter((el) => el.tagName === "DIV");
 
-            // Record original single-column geometry idempotently
-            const divs = children.map((el) => {
-                if (el.dataset.origTop === undefined) {
-                    el.dataset.origTop = String(parseFloat(el.style.top) || 0);
-                    el.dataset.origHeight = String(parseFloat(el.style.height) || el.offsetHeight || 0);
-                }
-                return {
-                    el,
-                    top: parseFloat(el.dataset.origTop),
-                    height: parseFloat(el.dataset.origHeight),
-                };
-            });
+            // Capture FRESH single-column geometry directly from alphaTab's just-completed render
+            const divs = children.map((el) => ({
+                el,
+                origLeft: parseFloat(el.style.left) || 0,
+                origTop: parseFloat(el.style.top) || 0,
+                origHeight: parseFloat(el.style.height) || el.offsetHeight || 0,
+            }));
 
             // Map each staff system to its matching rendered DOM div(s)
             const sysDivs = systems.map(() => []);
@@ -2417,12 +2563,12 @@ export default defineComponent({
             const lastSysBottom = lastSys.realBounds.y + lastSys.realBounds.h;
 
             for (const d of divs) {
-                const mid = d.top + d.height / 2;
-                if (d.top + d.height <= firstSysTop + 4) {
+                const mid = d.origTop + d.origHeight / 2;
+                if (d.origTop + d.origHeight <= firstSysTop + 4) {
                     headerDivs.push(d);
                     continue;
                 }
-                if (d.top >= lastSysBottom - 2) {
+                if (d.origTop >= lastSysBottom - 2) {
                     footerDivs.push(d);
                     continue;
                 }
@@ -2443,21 +2589,21 @@ export default defineComponent({
             // Compute each system's visual block bounds
             const sysBlocks = systems.map((sys, i) => {
                 const matched = sysDivs[i];
-                const blockTop = matched.length > 0 ? Math.min(...matched.map((d) => d.top)) : sys.realBounds.y;
+                const blockTop = matched.length > 0 ? Math.min(...matched.map((d) => d.origTop)) : sys.realBounds.y;
                 const blockBottom = matched.length > 0
-                    ? Math.max(...matched.map((d) => d.top + d.height))
+                    ? Math.max(...matched.map((d) => d.origTop + d.origHeight))
                     : sys.realBounds.y + sys.realBounds.h;
                 return { sys, i, divs: matched, top: blockTop, height: Math.max(40, blockBottom - blockTop) };
             });
 
             const headerHeight = headerDivs.length > 0
-                ? Math.max(...headerDivs.map((d) => d.top + d.height)) - Math.min(...headerDivs.map((d) => d.top)) + 4
+                ? Math.max(...headerDivs.map((d) => d.origTop + d.origHeight)) - Math.min(...headerDivs.map((d) => d.origTop)) + 4
                 : 0;
 
-            // Pack systems greedily into viewport-proportioned pages
-            const pagePadTop = 26;
-            const pagePadBottom = 18;
-            const maxPageContentH = Math.max(540, Math.min(860, this.viewportHeight - 150));
+            // Pack systems into viewport-fitting pages (no vertical scroll needed per spread)
+            const pagePadTop = 24;
+            const pagePadBottom = 16;
+            const maxPageContentH = Math.max(440, this.viewportHeight - 176);
             const pages = [];
             let curPage = [];
             let curH = headerHeight;
@@ -2473,16 +2619,94 @@ export default defineComponent({
             }
             if (curPage.length > 0) pages.push(curPage);
 
-            // Lay out pages as 2-column book spreads (Page 1 | Page 2, then Page 3 | Page 4, ...)
-            const spreadGap = 28;
+            // Group pages into 2-page spreads
+            const spreads = [];
+            for (let s = 0; s < pages.length; s += 2) {
+                spreads.push([pages[s], pages[s + 1] || null]);
+            }
+
+            this._appliedBoundsLookup = lookup;
+            this._spreadLayoutCache = {
+                lookup,
+                surface,
+                colWidth,
+                gutter,
+                totalWidth,
+                pagePadTop,
+                pagePadBottom,
+                headerDivs,
+                headerHeight,
+                footerDivs,
+                spreads,
+                totalPages: pages.length,
+            };
+            this.totalPages = pages.length;
+            this.totalSpreads = spreads.length;
+
+            // Keep the active beat's spread in view across re-renders (e.g. Score <-> Score+Tab)
+            let targetSpread = Math.max(0, Math.min(this.currentSpread, spreads.length - 1));
+            const curBeatBounds = this.api._currentBeatBounds || (this.api._currentBeat?.beat && lookup.findBeat(this.api._currentBeat.beat));
+            const curSys = curBeatBounds?.barBounds?.masterBarBounds?.staffSystemBounds;
+            if (curSys) {
+                for (let si = 0; si < spreads.length; si++) {
+                    for (const pageBlocks of spreads[si]) {
+                        if (pageBlocks && pageBlocks.some((b) => b.sys === curSys)) {
+                            targetSpread = si;
+                        }
+                    }
+                }
+            }
+
+            // Wrap getBeatAtPos once for this boundsLookup so clicks & drags map to the visible spread
+            const origGetBeatAtPos = lookup.getBeatAtPos.bind(lookup);
+            lookup._origGetBeatAtPos = origGetBeatAtPos;
+            lookup.getBeatAtPos = (x, y) => {
+                for (const t of this.doublePageTransforms) {
+                    if (!t.visible) continue;
+                    if (x >= t.targetX && x <= t.targetX + t.targetW && y >= t.targetY && y <= t.targetY + t.targetH) {
+                        return origGetBeatAtPos(x - t.dx, y - t.dy);
+                    }
+                }
+                return undefined;
+            };
+
+            this.goToSpread(targetSpread, false);
+        },
+
+        /**
+         * Flip cleanly to a specific 2-page spread (instant DOM update, zero re-render).
+         */
+        goToSpread(spreadIdx, scrollTop = false) {
+            const cache = this._spreadLayoutCache;
+            if (!cache || !this.isDoublePageActive) return;
+
+            const {
+                surface,
+                colWidth,
+                gutter,
+                totalWidth,
+                pagePadTop,
+                pagePadBottom,
+                headerDivs,
+                headerHeight,
+                footerDivs,
+                spreads,
+            } = cache;
+
+            const prevSpread = this.currentSpread;
+            const clampedIdx = Math.max(0, Math.min(spreadIdx, spreads.length - 1));
+            this.currentSpread = clampedIdx;
+
+            const spreadTopY = 6;
             const newMap = new Map();
             const transforms = [];
             const pageFrames = [];
-            let spreadTopY = 8;
+            const colHeights = [0, 0];
 
-            for (let s = 0; s < pages.length; s += 2) {
-                const pair = [pages[s], pages[s + 1] || null];
-                const colHeights = [0, 0];
+            // Position active spread systems and hide all other spreads
+            for (let si = 0; si < spreads.length; si++) {
+                const pair = spreads[si];
+                const isActive = si === clampedIdx;
 
                 for (let col = 0; col < 2; col++) {
                     const pageBlocks = pair[col];
@@ -2490,12 +2714,15 @@ export default defineComponent({
                     const dx = col === 1 ? colWidth + gutter : 0;
                     let localY = pagePadTop;
 
-                    // Keep tuning/header text at top of Page 1
-                    if (s === 0 && col === 0 && headerDivs.length > 0) {
-                        const minHeaderTop = Math.min(...headerDivs.map((d) => d.top));
+                    // Header text lives at top of Page 1 (spread 0, col 0)
+                    if (si === 0 && col === 0 && headerDivs.length > 0) {
+                        const minHeaderTop = Math.min(...headerDivs.map((d) => d.origTop));
                         for (const hd of headerDivs) {
-                            hd.el.style.left = `${dx}px`;
-                            hd.el.style.top = `${spreadTopY + localY + (hd.top - minHeaderTop)}px`;
+                            hd.el.style.display = isActive ? "inline-block" : "none";
+                            if (isActive) {
+                                hd.el.style.left = `${hd.origLeft + dx}px`;
+                                hd.el.style.top = `${spreadTopY + localY + (hd.origTop - minHeaderTop)}px`;
+                            }
                         }
                         localY += headerHeight;
                     }
@@ -2504,12 +2731,17 @@ export default defineComponent({
                         const targetY = spreadTopY + localY;
                         const dy = targetY - blk.top;
                         for (const d of blk.divs) {
-                            d.el.style.left = `${dx}px`;
-                            d.el.style.top = `${d.top + dy}px`;
+                            d.el.style.display = isActive ? "inline-block" : "none";
+                            if (isActive) {
+                                d.el.style.left = `${d.origLeft + dx}px`;
+                                d.el.style.top = `${d.origTop + dy}px`;
+                            }
                         }
                         const t = {
                             dx,
                             dy,
+                            spreadIdx: si,
+                            visible: isActive,
                             targetX: dx,
                             targetY,
                             targetW: colWidth,
@@ -2520,53 +2752,93 @@ export default defineComponent({
                         localY += blk.height;
                     }
 
-                    colHeights[col] = localY + pagePadBottom;
+                    if (isActive) {
+                        colHeights[col] = localY + pagePadBottom;
+                    }
                 }
-
-                const spreadH = Math.max(colHeights[0], colHeights[1]);
-                for (let col = 0; col < 2; col++) {
-                    if (!pair[col]) continue;
-                    pageFrames.push({
-                        pageNum: s + col + 1,
-                        left: col === 1 ? colWidth + gutter : 0,
-                        top: spreadTopY,
-                        width: colWidth,
-                        height: spreadH,
-                    });
-                }
-                spreadTopY += spreadH + spreadGap;
             }
 
-            const totalSpreadH = Math.max(200, spreadTopY - spreadGap);
+            const activePair = spreads[clampedIdx];
+            const spreadH = Math.max(260, colHeights[0], colHeights[1]);
+            for (let col = 0; col < 2; col++) {
+                if (!activePair[col]) continue;
+                pageFrames.push({
+                    pageNum: clampedIdx * 2 + col + 1,
+                    left: col === 1 ? colWidth + gutter : 0,
+                    top: spreadTopY,
+                    width: colWidth,
+                    height: spreadH,
+                });
+            }
+
+            const totalSpreadH = spreadTopY + spreadH;
             for (const fd of footerDivs) {
-                fd.el.style.left = "0px";
-                fd.el.style.top = `${totalSpreadH + 6}px`;
-                fd.el.style.width = `${totalWidth}px`;
+                fd.el.style.display = clampedIdx === spreads.length - 1 ? "inline-block" : "none";
+                if (clampedIdx === spreads.length - 1) {
+                    fd.el.style.left = "0px";
+                    fd.el.style.top = `${totalSpreadH + 4}px`;
+                    fd.el.style.width = `${totalWidth}px`;
+                }
             }
 
             surface.style.width = `${totalWidth}px`;
-            surface.style.height = `${totalSpreadH + 32}px`;
+            surface.style.height = `${totalSpreadH + 28}px`;
 
             this.doublePageMap = newMap;
             this.doublePageTransforms = transforms;
             this.spreadPages = pageFrames;
             this.spreadTotalHeight = totalSpreadH;
 
-            // Wrap boundsLookup.getBeatAtPos so clicks & drag-selection work on BOTH pages
-            const origGetBeatAtPos = lookup.getBeatAtPos.bind(lookup);
-            lookup._origGetBeatAtPos = origGetBeatAtPos;
-            lookup.getBeatAtPos = (x, y) => {
-                for (const t of transforms) {
-                    if (x >= t.targetX && x <= t.targetX + t.targetW && y >= t.targetY && y <= t.targetY + t.targetH) {
-                        return origGetBeatAtPos(x - t.dx, y - t.dy);
+            if (typeof window !== "undefined" && window.scrollY > 4 && (scrollTop || clampedIdx !== prevSpread)) {
+                window.scrollTo({ top: 0, behavior: "instant" });
+            }
+
+            // Re-place cursors & selection overlays onto the active spread
+            if (this.origCursorUpdateTick && this.api?.tickPosition !== undefined) {
+                this.origCursorUpdateTick(this.api.tickPosition, false, 1, false, true);
+            }
+            this.applyDoublePageSelection();
+            if (this.selectionController?.refreshHandles) {
+                this.selectionController.refreshHandles();
+            }
+        },
+
+        /**
+         * Translate alphaTab's .at-selection highlight boxes into the visible 2-page spread.
+         */
+        applyDoublePageSelection() {
+            if (!this.isDoublePageActive || !this.api?.boundsLookup) return;
+            const wrapper = this.api._selectionWrapper?.element;
+            if (!wrapper) return;
+            const els = Array.from(wrapper.children);
+            const blocks = this._lastHighlightBlocks || [];
+            const systems = this.api.boundsLookup.staffSystems || [];
+            if (els.length === 0 || blocks.length === 0) return;
+
+            for (let i = 0; i < Math.min(els.length, blocks.length); i++) {
+                const el = els[i];
+                const b = blocks[i];
+                const midY = b.y + b.h / 2;
+                let matchedSys = null;
+                let bestDist = Infinity;
+                for (const sys of systems) {
+                    const sMid = sys.visualBounds.y + sys.visualBounds.h / 2;
+                    const d = Math.abs(midY - sMid);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        matchedSys = sys;
                     }
                 }
-                return origGetBeatAtPos(x, y);
-            };
-
-            // Re-place cursors at their new spread coordinates immediately
-            if (this.origCursorUpdateTick && this.api.tickPosition !== undefined) {
-                this.origCursorUpdateTick(this.api.tickPosition, false, 1, false, true);
+                const t = matchedSys ? this.doublePageMap.get(matchedSys) : null;
+                if (!t || !t.visible) {
+                    el.style.display = "none";
+                } else {
+                    el.style.display = "block";
+                    el.style.left = `${b.x + t.dx}px`;
+                    el.style.top = `${b.y + t.dy}px`;
+                    el.style.width = `${b.w}px`;
+                    el.style.height = `${b.h}px`;
+                }
             }
         },
 
@@ -2726,9 +2998,13 @@ export default defineComponent({
                                 ? Math.max(0, Math.min(1, (correctedTick - lookup.start) / lookup.tickDuration))
                                 : 0;
                             const x = beatBounds.onNotesX + (nextBeatX - beatBounds.onNotesX) * ratio;
-                            const off = this.getSystemOffset(beatBounds);
+                            const off = this.ensureBeatSpreadVisible(beatBounds);
                             this.api._beatCursor.stopAnimation();
-                            this.api._beatCursor.setBounds(x + off.dx, barBounds.y + off.dy, 1, barBounds.h);
+                            if (this.isDoublePageActive && off.visible === false) {
+                                this.api._beatCursor.setBounds(-9999, -9999, 0, 0);
+                            } else {
+                                this.api._beatCursor.setBounds(x + off.dx, barBounds.y + off.dy, 1, barBounds.h);
+                            }
                         }
                     }
                 }
@@ -2908,16 +3184,42 @@ export default defineComponent({
                 </span>
             </div>
 
-            <button
-                v-if="isLoggedIn"
-                type="button"
-                class="header-edit-btn"
-                @click="edit()"
-                title="Edit tab info, audio &amp; sync"
-            >
-                <font-awesome-icon :icon='["fas", "pen"]' />
-                <span class="edit-label">Edit</span>
-            </button>
+            <div class="header-actions">
+                <div class="spread-pager" v-if="isDoublePageActive && totalSpreads > 1">
+                    <button
+                        type="button"
+                        class="spread-nav-btn"
+                        @click="prevSpread()"
+                        :disabled="currentSpread <= 0"
+                        title="Previous pages (PageUp / [)"
+                        aria-label="Previous pages"
+                    >
+                        ‹
+                    </button>
+                    <span class="spread-pager-label">{{ spreadLabel }}</span>
+                    <button
+                        type="button"
+                        class="spread-nav-btn"
+                        @click="nextSpread()"
+                        :disabled="currentSpread >= totalSpreads - 1"
+                        title="Next pages (PageDown / ])"
+                        aria-label="Next pages"
+                    >
+                        ›
+                    </button>
+                </div>
+
+                <button
+                    v-if="isLoggedIn"
+                    type="button"
+                    class="header-edit-btn"
+                    @click="edit()"
+                    title="Edit tab info, audio &amp; sync"
+                >
+                    <font-awesome-icon :icon='["fas", "pen"]' />
+                    <span class="edit-label">Edit</span>
+                </button>
+            </div>
         </div>
 
         <!-- Score Canvas (centered page width or 2-page book spread) -->
@@ -3699,7 +4001,78 @@ $youtube-height: 200px;
             color: #3f3f46;
         }
 
-        .header-edit-btn {
+        .header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.spread-pager {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+
+    .spread-nav-btn {
+        width: 24px;
+        height: 100%;
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        font-size: 0.92rem;
+        line-height: 1;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+
+        &:hover:not(:disabled) {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &:disabled {
+            opacity: 0.3;
+            cursor: not-allowed;
+        }
+    }
+
+    .spread-pager-label {
+        padding: 0 8px;
+        font-size: 0.74rem;
+        font-weight: 500;
+        color: var(--text-primary);
+        font-variant-numeric: tabular-nums;
+        border-left: 1px solid var(--border-subtle);
+        border-right: 1px solid var(--border-subtle);
+        white-space: nowrap;
+    }
+}
+
+.tab-page.light .spread-pager {
+    background-color: #f4f4f5;
+    border-color: #e4e4e7;
+
+    .spread-nav-btn {
+        color: #3f3f46;
+
+        &:hover:not(:disabled) {
+            background-color: #e4e4e7;
+            color: #18181b;
+        }
+    }
+
+    .spread-pager-label {
+        color: #18181b;
+        border-color: #e4e4e7;
+    }
+}
+
+.header-edit-btn {
             background-color: #f4f4f5;
             border-color: #e4e4e7;
             color: #3f3f46;
@@ -3764,6 +4137,77 @@ $youtube-height: 200px;
     background-color: var(--bg-subtle);
     border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
+}
+
+.header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.spread-pager {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+
+    .spread-nav-btn {
+        width: 24px;
+        height: 100%;
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        font-size: 0.92rem;
+        line-height: 1;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+
+        &:hover:not(:disabled) {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &:disabled {
+            opacity: 0.3;
+            cursor: not-allowed;
+        }
+    }
+
+    .spread-pager-label {
+        padding: 0 8px;
+        font-size: 0.74rem;
+        font-weight: 500;
+        color: var(--text-primary);
+        font-variant-numeric: tabular-nums;
+        border-left: 1px solid var(--border-subtle);
+        border-right: 1px solid var(--border-subtle);
+        white-space: nowrap;
+    }
+}
+
+.tab-page.light .spread-pager {
+    background-color: #f4f4f5;
+    border-color: #e4e4e7;
+
+    .spread-nav-btn {
+        color: #3f3f46;
+
+        &:hover:not(:disabled) {
+            background-color: #e4e4e7;
+            color: #18181b;
+        }
+    }
+
+    .spread-pager-label {
+        color: #18181b;
+        border-color: #e4e4e7;
+    }
 }
 
 .header-edit-btn {

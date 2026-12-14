@@ -22,10 +22,20 @@ interface SelectionInternals {
     _player?: { state: alphaTab.synth.PlayerState };
 }
 
+export interface SystemOffset {
+    dx: number;
+    dy: number;
+    visible?: boolean;
+}
+
+export type SystemOffsetProvider = (beatBounds: unknown) => SystemOffset;
+
 export interface SelectionController {
     clear(): void;
     /** Whether the beat is inside the locked selection (all beats when unlocked). */
     isWithinSelection(beat: Beat): boolean;
+    /** Reposition selection handles after layout transforms (e.g. 2-page spread turns). */
+    refreshHandles(): void;
 }
 
 type DragType = "start" | "end";
@@ -45,7 +55,12 @@ function getRelativePosition(parent: HTMLElement, e: MouseEvent | PointerEvent) 
  * only snap to a beat when the pointer is over its whitespace area so the
  * handles feel like they grab the beat boundary.
  */
-function getBeatFromEvent(container: HTMLElement, api: AlphaTabApi, e: MouseEvent | PointerEvent): Beat | undefined {
+function getBeatFromEvent(
+    container: HTMLElement,
+    api: AlphaTabApi,
+    e: MouseEvent | PointerEvent,
+    getSystemOffset?: SystemOffsetProvider,
+): Beat | undefined {
     const { relX, relY } = getRelativePosition(container, e);
     const beat = api.boundsLookup?.getBeatAtPos(relX, relY);
     if (!beat) {
@@ -55,8 +70,12 @@ function getBeatFromEvent(container: HTMLElement, api: AlphaTabApi, e: MouseEven
     if (!bounds) {
         return undefined;
     }
-    const visualBoundsEnd = bounds.visualBounds.x + bounds.visualBounds.w;
-    const realBoundsEnd = bounds.realBounds.x + bounds.realBounds.w;
+    const off = getSystemOffset ? getSystemOffset(bounds) : { dx: 0, dy: 0, visible: true };
+    if (off.visible === false) {
+        return undefined;
+    }
+    const visualBoundsEnd = bounds.visualBounds.x + off.dx + bounds.visualBounds.w;
+    const realBoundsEnd = bounds.realBounds.x + off.dx + bounds.realBounds.w;
     if (relX < visualBoundsEnd || relX > realBoundsEnd) {
         return undefined;
     }
@@ -88,7 +107,11 @@ function isInsideSelection(api: AlphaTabApi, start: Beat, end: Beat, beat: Beat)
  * - Start/end drag handles at the highlight edges expand the locked range.
  * - A close button (top-right of the last bar) is the only way to clear it.
  */
-export function setupSelection(container: HTMLElement, api: AlphaTabApi): SelectionController {
+export function setupSelection(
+    container: HTMLElement,
+    api: AlphaTabApi,
+    getSystemOffset?: SystemOffsetProvider,
+): SelectionController {
     const wrapper = document.createElement("div");
     wrapper.className = "at-selection-handles";
 
@@ -143,7 +166,10 @@ export function setupSelection(container: HTMLElement, api: AlphaTabApi): Select
         closeButton.classList.remove("active");
     }
 
+    let lastHighlightEvent: PlaybackHighlightChangeEventArgs | undefined;
+
     function positionHandles(e: PlaybackHighlightChangeEventArgs) {
+        lastHighlightEvent = e;
         if (!e.startBeat || !e.endBeat || !e.startBeatBounds || !e.endBeatBounds) {
             hideHandles();
             return;
@@ -151,30 +177,43 @@ export function setupSelection(container: HTMLElement, api: AlphaTabApi): Select
 
         const startBounds = e.startBeatBounds;
         const endBounds = e.endBeatBounds;
+        const startOff = getSystemOffset ? getSystemOffset(startBounds) : { dx: 0, dy: 0, visible: true };
+        const endOff = getSystemOffset ? getSystemOffset(endBounds) : { dx: 0, dy: 0, visible: true };
 
         // Replicate alphaTab's own start/end X logic so the handles line up
         // exactly with the edges of the rendered highlight (bar-edge for the
         // first/last beat of a bar, beat-edge otherwise).
-        const startX = startBounds.beat.index === 0 ? startBounds.barBounds.masterBarBounds.realBounds.x : startBounds.realBounds.x;
-        const endX = endBounds.beat.index === endBounds.beat.voice.beats.length - 1
+        const startX = (startBounds.beat.index === 0 ? startBounds.barBounds.masterBarBounds.realBounds.x : startBounds.realBounds.x) + startOff.dx;
+        const endX = (endBounds.beat.index === endBounds.beat.voice.beats.length - 1
             ? endBounds.barBounds.masterBarBounds.realBounds.x + endBounds.barBounds.masterBarBounds.realBounds.w
-            : endBounds.realBounds.x + endBounds.realBounds.w;
-        const barTop = endBounds.barBounds.masterBarBounds.visualBounds.y;
+            : endBounds.realBounds.x + endBounds.realBounds.w) + endOff.dx;
+        const startBarTop = startBounds.barBounds.masterBarBounds.visualBounds.y + startOff.dy;
+        const startBarHeight = startBounds.barBounds.masterBarBounds.visualBounds.h;
+        const barTop = endBounds.barBounds.masterBarBounds.visualBounds.y + endOff.dy;
         const barHeight = endBounds.barBounds.masterBarBounds.visualBounds.h;
 
-        startHandle.classList.add("active");
-        startHandle.style.left = `${startX}px`;
-        startHandle.style.top = `${startBounds.barBounds.masterBarBounds.visualBounds.y}px`;
-        startHandle.style.height = `${startBounds.barBounds.masterBarBounds.visualBounds.h}px`;
+        if (startOff.visible === false) {
+            startHandle.classList.remove("active");
+        } else {
+            startHandle.classList.add("active");
+            startHandle.style.left = `${startX}px`;
+            startHandle.style.top = `${startBarTop}px`;
+            startHandle.style.height = `${startBarHeight}px`;
+        }
 
-        endHandle.classList.add("active");
-        endHandle.style.left = `${endX}px`;
-        endHandle.style.top = `${barTop}px`;
-        endHandle.style.height = `${barHeight}px`;
+        if (endOff.visible === false) {
+            endHandle.classList.remove("active");
+            closeButton.classList.remove("active");
+        } else {
+            endHandle.classList.add("active");
+            endHandle.style.left = `${endX}px`;
+            endHandle.style.top = `${barTop}px`;
+            endHandle.style.height = `${barHeight}px`;
 
-        closeButton.classList.add("active");
-        closeButton.style.left = `${endX - 26}px`;
-        closeButton.style.top = `${barTop - 28}px`;
+            closeButton.classList.add("active");
+            closeButton.style.left = `${endX - 26}px`;
+            closeButton.style.top = `${barTop - 28}px`;
+        }
     }
 
     function onHighlightChanged(e: PlaybackHighlightChangeEventArgs) {
@@ -292,7 +331,7 @@ export function setupSelection(container: HTMLElement, api: AlphaTabApi): Select
         if (!isLocked || !lockedStart || !lockedEnd) {
             return;
         }
-        const beat = getBeatFromEvent(container, api, e);
+        const beat = getBeatFromEvent(container, api, e, getSystemOffset);
         if (!beat) {
             return;
         }
@@ -356,6 +395,11 @@ export function setupSelection(container: HTMLElement, api: AlphaTabApi): Select
                 return true;
             }
             return isInsideSelection(api, lockedStart, lockedEnd, beat);
+        },
+        refreshHandles() {
+            if (lastHighlightEvent) {
+                positionHandles(lastHighlightEvent);
+            }
         },
         clear() {
             api.playbackRangeHighlightChanged.off(onHighlightChanged);
