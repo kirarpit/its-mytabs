@@ -2608,10 +2608,10 @@ export default defineComponent({
                 ? Math.max(...headerDivs.map((d) => d.origTop + d.origHeight)) - Math.min(...headerDivs.map((d) => d.origTop)) + 4
                 : 0;
 
-            // Pack systems into viewport-fitting pages (no vertical scroll needed per spread)
+            // Pack systems into viewport-fitting pages (zero vertical scroll needed per spread)
             const pagePadTop = 24;
             const pagePadBottom = 16;
-            const maxPageContentH = Math.max(440, this.viewportHeight - 176);
+            const maxPageContentH = Math.max(400, this.viewportHeight - 230);
             const pages = [];
             let curPage = [];
             let curH = headerHeight;
