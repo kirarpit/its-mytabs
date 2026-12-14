@@ -37,9 +37,9 @@ const hideFooter = computed(() => route.meta?.hideFooter);
 
 .app-footer {
     margin-top: auto;
-    padding: 28px 16px 32px;
+    padding: 16px 16px 20px;
     text-align: center;
-    font-size: 0.82rem;
+    font-size: 0.78rem;
     color: var(--text-muted);
 
     .footer-inner {

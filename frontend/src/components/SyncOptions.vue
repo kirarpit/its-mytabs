@@ -159,9 +159,8 @@ export default defineComponent({
         }
 
         &.active {
-            background-color: var(--accent);
-            color: #fff;
-            box-shadow: var(--shadow-sm);
+            background-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
         }
     }
 }
@@ -175,11 +174,11 @@ export default defineComponent({
 .sync-badge {
     display: inline-block;
     margin-left: 6px;
-    padding: 1px 7px;
-    border-radius: var(--radius-pill);
-    background-color: var(--accent-soft);
-    color: var(--accent);
-    font-size: 0.78rem;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background-color: var(--bg-subtle);
+    color: var(--text-primary);
+    font-size: 0.76rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
 }

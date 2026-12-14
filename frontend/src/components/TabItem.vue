@@ -73,15 +73,15 @@ export default defineComponent({
         </button>
 
         <router-link class="info" :to="`/tab/${tab.id}`">
-            <div class="title">{{ tab.title || "Untitled" }}</div>
-            <div class="artist" v-if="showArtist && tab.artist">{{ tab.artist }}</div>
+            <span class="title">{{ tab.title || "Untitled" }}</span>
+            <span class="artist" v-if="showArtist && tab.artist">{{ tab.artist }}</span>
         </router-link>
 
         <div class="action-buttons" role="group" aria-label="Tab actions">
-            <button type="button" class="icon-btn" @click="handleEdit" aria-label="Edit" title="Edit tab">
+            <button type="button" class="icon-btn" @click="handleEdit" aria-label="Edit" title="Edit">
                 <font-awesome-icon icon="pen" />
             </button>
-            <button type="button" class="icon-btn danger" @click="handleDelete" aria-label="Delete" title="Delete tab">
+            <button type="button" class="icon-btn danger" @click="handleDelete" aria-label="Delete" title="Delete">
                 <font-awesome-icon icon="trash" />
             </button>
         </div>
@@ -92,15 +92,17 @@ export default defineComponent({
 .tab-item {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 9px 11px;
-    border-radius: var(--radius-md);
-    border: 1px solid transparent;
-    transition: background-color 0.14s ease, border-color 0.14s ease;
+    gap: 8px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    transition: background-color 0.1s ease;
+
+    &:last-child {
+        border-bottom: none;
+    }
 
     &:hover {
         background-color: var(--bg-hover);
-        border-color: var(--border-subtle);
 
         .action-buttons {
             opacity: 1;
@@ -110,23 +112,18 @@ export default defineComponent({
     .fav-btn {
         background: none;
         border: none;
-        width: 26px;
-        height: 26px;
-        border-radius: var(--radius-sm);
+        width: 22px;
+        height: 22px;
+        border-radius: 3px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        font-size: 0.82rem;
+        font-size: 0.76rem;
         color: var(--text-muted);
         cursor: pointer;
         flex-shrink: 0;
-        transition: color 0.15s ease, background-color 0.15s ease;
 
-        &:hover {
-            color: var(--warning);
-            background-color: var(--warning-soft);
-        }
-
+        &:hover,
         &.fav-active {
             color: var(--warning);
         }
@@ -136,15 +133,18 @@ export default defineComponent({
         flex: 1;
         min-width: 0;
         display: flex;
-        flex-direction: column;
-        justify-content: center;
+        align-items: baseline;
+        gap: 8px;
         text-decoration: none;
 
+        &:hover {
+            text-decoration: none;
+        }
+
         .title {
-            font-size: 0.9rem;
-            font-weight: 550;
+            font-size: 0.86rem;
+            font-weight: 500;
             color: var(--text-primary);
-            line-height: 1.3;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
@@ -153,45 +153,42 @@ export default defineComponent({
         .artist {
             font-size: 0.78rem;
             color: var(--text-muted);
-            margin-top: 1px;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
+            flex-shrink: 1;
         }
     }
 
     .action-buttons {
         display: inline-flex;
         align-items: center;
-        gap: 4px;
+        gap: 2px;
         flex-shrink: 0;
-        opacity: 0.45;
-        transition: opacity 0.15s ease;
+        opacity: 0;
+        transition: opacity 0.12s ease;
     }
 
     .icon-btn {
-        width: 28px;
-        height: 28px;
-        border-radius: var(--radius-sm);
-        border: 1px solid transparent;
+        width: 24px;
+        height: 24px;
+        border-radius: 3px;
+        border: none;
         background: transparent;
         color: var(--text-muted);
-        font-size: 0.76rem;
+        font-size: 0.72rem;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 
         &:hover {
             background-color: var(--bg-subtle);
-            border-color: var(--border-subtle);
             color: var(--text-primary);
         }
 
         &.danger:hover {
             background-color: var(--danger-soft);
-            border-color: rgba(239, 68, 68, 0.3);
             color: var(--danger);
         }
     }

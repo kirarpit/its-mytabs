@@ -1,34 +1,34 @@
-// Surface & neutral tokens (SCSS compile-time defaults for Bootstrap)
-$dark1: #14171c;
-$color2-dark: #8b949e;
+// Studio-neutral tokens (SCSS compile-time defaults for Bootstrap)
+$dark1: #141416;
+$color2-dark: #8a8a93;
 
 // Bootstrap 5 Variable Overrides
-$font-family-sans-serif: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-$primary: #6366f1;
-$secondary: #262b35;
-$danger: #ef4444;
-$warning: #f59e0b;
-$success: #10b981;
-$info: #38bdf8;
+$font-family-sans-serif: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+$primary: #e4e4e7;
+$secondary: #27272a;
+$danger: #dc2626;
+$warning: #d97706;
+$success: #16a34a;
+$info: #71717a;
 
-$body-bg-dark: #0d0f12;
-$body-color-dark: #f1f3f5;
-$body-bg: #f6f7f9;
-$body-color: #111827;
+$body-bg-dark: #0e0e10;
+$body-color-dark: #ececef;
+$body-bg: #fafafa;
+$body-color: #18181b;
 
-$link-color-dark: #a5b4fc;
-$link-hover-color-dark: #c7d2fe;
-$link-color: #4f46e5;
-$link-hover-color: #4338ca;
+$link-color-dark: #d4d4d8;
+$link-hover-color-dark: #ffffff;
+$link-color: #27272a;
+$link-hover-color: #09090b;
 
-$border-color-dark: rgba(255, 255, 255, 0.08);
-$border-color: rgba(15, 23, 42, 0.09);
+$border-color-dark: rgba(255, 255, 255, 0.09);
+$border-color: rgba(0, 0, 0, 0.09);
 
-$border-radius: 8px;
-$border-radius-sm: 6px;
-$border-radius-lg: 12px;
+$border-radius: 5px;
+$border-radius-sm: 4px;
+$border-radius-lg: 8px;
 
-$input-bg-dark: #181c23;
-$form-check-input-bg: #181c23;
-$checkbox-border-color-dark: #525b6a;
+$input-bg-dark: #161618;
+$form-check-input-bg: #161618;
+$checkbox-border-color-dark: #52525b;
 $form-check-input-border: 1px solid #{$checkbox-border-color-dark};

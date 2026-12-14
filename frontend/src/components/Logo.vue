@@ -30,31 +30,30 @@ export default {
 .navbar-brand {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     text-decoration: none;
     color: var(--text-primary);
-    padding: 4px 2px;
-    transition: opacity 0.15s ease;
+    padding: 0;
 
     .brand-icon {
-        width: 28px;
-        height: 28px;
-        border-radius: 7px;
+        width: 22px;
+        height: 22px;
+        border-radius: 5px;
         object-fit: contain;
         flex-shrink: 0;
     }
 
     .brand-wordmark {
-        font-size: 0.96rem;
-        font-weight: 650;
+        font-size: 0.9rem;
+        font-weight: 600;
         letter-spacing: -0.02em;
         color: var(--text-primary);
         white-space: nowrap;
     }
 
     &:hover {
-        opacity: 0.88;
-        color: var(--text-primary);
+        opacity: 0.85;
+        text-decoration: none;
     }
 }
 </style>

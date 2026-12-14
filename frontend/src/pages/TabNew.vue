@@ -274,7 +274,7 @@ export default defineComponent({
     transition: border-color 0.15s ease, background-color 0.15s ease;
 
     &:hover {
-        border-color: var(--accent-border);
+        border-color: var(--border-strong);
         background-color: var(--bg-hover);
     }
 

@@ -48,29 +48,26 @@ export default defineComponent({
 
                 <nav class="toolbar" aria-label="Primary navigation">
                     <div class="nav-group left" v-show="ready">
-                        <router-link to="/" exact-active-class="active" class="nav-pill" v-if="isLoggedIn">
-                            <font-awesome-icon :icon='["fas", "folder"]' class="nav-icon" />
-                            <span class="nav-label">Tabs</span>
+                        <router-link to="/" exact-active-class="active" class="nav-item" v-if="isLoggedIn">
+                            Tabs
                         </router-link>
 
-                        <router-link to="/new-tab" class="nav-pill" v-if="isLoggedIn">
-                            <font-awesome-icon :icon='["fas", "plus"]' class="nav-icon" />
-                            <span class="nav-label">New Tab</span>
+                        <router-link to="/new-tab" class="nav-item" v-if="isLoggedIn">
+                            New Tab
                         </router-link>
 
-                        <router-link to="/settings" class="nav-pill">
-                            <font-awesome-icon :icon='["fas", "gear"]' class="nav-icon" />
-                            <span class="nav-label">Settings</span>
+                        <router-link to="/settings" class="nav-item">
+                            Settings
                         </router-link>
                     </div>
 
                     <div class="nav-group right" v-show="ready">
-                        <a href="#" class="nav-pill nav-action" @click.prevent="signOut()" v-if="isLoggedIn" title="Log out">
+                        <a href="#" class="nav-item nav-action" @click.prevent="signOut()" v-if="isLoggedIn" title="Log out">
                             <font-awesome-icon :icon='["fas", "arrow-right-from-bracket"]' class="nav-icon" />
                             <span class="nav-label">Log out</span>
                         </a>
 
-                        <router-link to="/login" class="nav-pill nav-action" v-else title="Log in">
+                        <router-link to="/login" class="nav-item nav-action" v-else title="Log in">
                             <font-awesome-icon :icon='["fas", "arrow-right-to-bracket"]' class="nav-icon" />
                             <span class="nav-label">Log in</span>
                         </router-link>
@@ -111,17 +108,15 @@ export default defineComponent({
     height: var(--nav-height);
     background-color: var(--bg-surface);
     border-bottom: 1px solid var(--border-subtle);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     display: flex;
     align-items: center;
 
     .navbar-inner {
         width: 100%;
-        padding: 0 20px;
+        padding: 0 14px;
         display: flex;
         align-items: center;
-        gap: 24px;
+        gap: 18px;
     }
 
     .toolbar {
@@ -129,51 +124,43 @@ export default defineComponent({
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
+        gap: 8px;
         min-width: 0;
     }
 
     .nav-group {
         display: flex;
         align-items: center;
-        gap: 4px;
+        gap: 2px;
     }
 
-    .nav-pill {
+    .nav-item {
         display: inline-flex;
         align-items: center;
-        gap: 7px;
-        height: 32px;
-        padding: 0 11px;
+        gap: 6px;
+        height: 28px;
+        padding: 0 9px;
         border-radius: var(--radius-sm);
-        font-size: 0.86rem;
+        font-size: 0.84rem;
         font-weight: 500;
         color: var(--text-secondary);
-        transition: background-color 0.15s ease, color 0.15s ease;
         white-space: nowrap;
+        text-decoration: none;
+        transition: background-color 0.12s ease, color 0.12s ease;
 
         .nav-icon {
-            font-size: 0.82rem;
-            opacity: 0.82;
+            font-size: 0.78rem;
         }
 
         &:hover {
             background-color: var(--bg-hover);
             color: var(--text-primary);
-
-            .nav-icon {
-                opacity: 1;
-            }
+            text-decoration: none;
         }
 
         &.active {
-            background-color: var(--accent-soft);
+            background-color: var(--bg-active);
             color: var(--text-primary);
-
-            .nav-icon {
-                color: var(--accent);
-                opacity: 1;
-            }
         }
     }
 
@@ -188,19 +175,20 @@ export default defineComponent({
 
 .dashboard-content {
     flex: 1;
+    display: flex;
+    flex-direction: column;
 }
 
 @media (max-width: 640px) {
     .my-navbar {
         .navbar-inner {
-            padding: 0 12px;
+            padding: 0 10px;
             gap: 10px;
         }
 
-        .nav-pill {
-            padding: 0 9px;
-            gap: 5px;
-            font-size: 0.82rem;
+        .nav-item {
+            padding: 0 7px;
+            font-size: 0.8rem;
         }
 
         .nav-action .nav-label {

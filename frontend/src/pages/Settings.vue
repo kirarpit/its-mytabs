@@ -37,9 +37,6 @@ export default defineComponent({
         this.setting = getSetting();
     },
     methods: {
-        /**
-         * Load the setting from the server
-         */
         async loadFromServer() {
             const ok = window.confirm("This will overwrite your local settings. Are you sure?");
             if (!ok) {
@@ -65,9 +62,6 @@ export default defineComponent({
             }
         },
 
-        /**
-         * Save the current setting to the server.
-         */
         async saveToServer() {
             const ok = window.confirm("This will overwrite the settings stored on the server. Are you sure?");
             if (!ok) {
@@ -94,9 +88,6 @@ export default defineComponent({
             }
         },
 
-        /**
-         * Reset local/client settings to default values
-         */
         async resetToDefault() {
             const ok = window.confirm(
                 "Are you sure you want to reset your local settings? This will not affect the settings stored on the server.",
@@ -129,23 +120,13 @@ export default defineComponent({
 
 <template>
     <div class="settings-page">
-        <div class="page-header">
-            <h1 class="page-title">Settings</h1>
-            <p class="page-subtitle">Preferences are saved locally automatically and can be synced to your account.</p>
-        </div>
+        <h1 class="page-title">Settings</h1>
 
-        <!-- Section 1: Appearance & Score Reading -->
         <section class="settings-card">
-            <div class="card-section-header">
-                <h2>Appearance &amp; Score Reading</h2>
-                <p>Default notation layout, contrast, and typography for the sheet music canvas.</p>
-            </div>
+            <div class="card-section-header">Score &amp; Display</div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="scoreStyle" class="setting-label">Stave Mode</label>
-                    <span class="setting-desc">Choose between tab, standard notation, or combined view.</span>
-                </div>
+                <label for="scoreStyle" class="setting-label">Stave Mode</label>
                 <select id="scoreStyle" class="form-select setting-control" v-model="setting.scoreStyle">
                     <option value="tab">Tab</option>
                     <option value="score">Score</option>
@@ -155,10 +136,7 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="scoreColor" class="setting-label">Score Theme</label>
-                    <span class="setting-desc">Paper-white light sheet music or low-glare dark canvas.</span>
-                </div>
+                <label for="scoreColor" class="setting-label">Score Theme</label>
                 <select id="scoreColor" class="form-select setting-control" v-model="setting.scoreColor">
                     <option value="light">Light</option>
                     <option value="dark">Dark</option>
@@ -166,10 +144,7 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="scale" class="setting-label">Display Scale</label>
-                    <span class="setting-desc">Default zoom level when opening a tab (50%–150%).</span>
-                </div>
+                <label for="scale" class="setting-label">Display Scale</label>
                 <select id="scale" class="form-select setting-control" v-model.number="setting.scale">
                     <option :value="0.5">50%</option>
                     <option :value="0.6">60%</option>
@@ -187,24 +162,18 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="barsPerRow" class="setting-label">Bars per Row</label>
-                    <span class="setting-desc">Fixed measure count per line or automatic layout.</span>
-                </div>
+                <label for="barsPerRow" class="setting-label">Bars per Row</label>
                 <select id="barsPerRow" class="form-select setting-control" v-model.number="setting.barsPerRow">
                     <option :value="-1">Auto</option>
-                    <option :value="3">3 bars</option>
-                    <option :value="4">4 bars</option>
-                    <option :value="5">5 bars</option>
-                    <option :value="6">6 bars</option>
+                    <option :value="3">3</option>
+                    <option :value="4">4</option>
+                    <option :value="5">5</option>
+                    <option :value="6">6</option>
                 </select>
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="stretchForce" class="setting-label">Measure Spacing</label>
-                    <span class="setting-desc">Horizontal breathing room between beats.</span>
-                </div>
+                <label for="stretchForce" class="setting-label">Measure Spacing</label>
                 <select id="stretchForce" class="form-select setting-control" v-model.number="setting.stretchForce">
                     <option :value="0.75">Compact</option>
                     <option :value="1">Normal</option>
@@ -213,10 +182,7 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="fingeringMode" class="setting-label">Fingerings</label>
-                    <span class="setting-desc">Display right/left hand fingering annotations.</span>
-                </div>
+                <label for="fingeringMode" class="setting-label">Fingerings</label>
                 <select id="fingeringMode" class="form-select setting-control" v-model="setting.fingeringMode">
                     <option value="score">On Score</option>
                     <option value="effect-band">Effect Band</option>
@@ -225,10 +191,7 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="fullContrastVoices" class="setting-label">Full-Contrast Voices</label>
-                    <span class="setting-desc">Render bass and secondary voices at full contrast.</span>
-                </div>
+                <label for="fullContrastVoices" class="setting-label">Full-Contrast Voices</label>
                 <div class="form-check form-switch setting-switch">
                     <input
                         id="fullContrastVoices"
@@ -241,10 +204,7 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="showKeySignature" class="setting-label">Show Key Signature</label>
-                    <span class="setting-desc">Display the detected key signature badge in the song header.</span>
-                </div>
+                <label for="showKeySignature" class="setting-label">Show Key Signature</label>
                 <div class="form-check form-switch setting-switch">
                     <input
                         id="showKeySignature"
@@ -257,18 +217,11 @@ export default defineComponent({
             </div>
         </section>
 
-        <!-- Section 2: Playback & Sync -->
         <section class="settings-card">
-            <div class="card-section-header">
-                <h2>Playback &amp; Sync</h2>
-                <p>Cursor tracking, auto-scrolling, note colors, and toolbar behavior.</p>
-            </div>
+            <div class="card-section-header">Playback &amp; Sync</div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="preferredInstrument" class="setting-label">Preferred Instrument</label>
-                    <span class="setting-desc">Automatically select a matching track when opening a tab.</span>
-                </div>
+                <label for="preferredInstrument" class="setting-label">Preferred Instrument</label>
                 <select id="preferredInstrument" class="form-select setting-control" v-model="setting.preferredInstrument">
                     <option value="none">None</option>
                     <option value="bass">Bass</option>
@@ -277,13 +230,7 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="scrollMode" class="setting-label">Auto-Scroll</label>
-                    <span class="setting-desc">
-                        How the viewport follows the playhead.
-                        <template v-if='setting.scoreStyle === "horizontal-tab"'> (Smooth required in Horizontal Tab)</template>
-                    </span>
-                </div>
+                <label for="scrollMode" class="setting-label">Auto-Scroll</label>
                 <select
                     id="scrollMode"
                     class="form-select setting-control"
@@ -297,23 +244,17 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="cursor" class="setting-label">Cursor Style</label>
-                    <span class="setting-desc">Instant snap is ideal for checking sync accuracy.</span>
-                </div>
+                <label for="cursor" class="setting-label">Cursor Style</label>
                 <select id="cursor" class="form-select setting-control" v-model="setting.cursor">
                     <option value="invisible">No Cursor</option>
                     <option value="animated">Cursor (Smooth)</option>
                     <option value="instant">Cursor (Instant)</option>
-                    <option value="bar">Bar Highlight</option>
+                    <option value="bar">Bar</option>
                 </select>
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="noteColor" class="setting-label">Tab Number Color</label>
-                    <span class="setting-desc">Color-code strings for faster sight-reading.</span>
-                </div>
+                <label for="noteColor" class="setting-label">Tab Number Color</label>
                 <select id="noteColor" class="form-select setting-control" v-model="setting.noteColor">
                     <option value="none">No Color</option>
                     <option value="rocksmith">Rocksmith 2014</option>
@@ -322,10 +263,7 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="showSyncOffset" class="setting-label">Show Sync Offset in Tab View</label>
-                    <span class="setting-desc">Display quick simple-sync adjustment next to external players.</span>
-                </div>
+                <label for="showSyncOffset" class="setting-label">Show Sync Offset in Tab View</label>
                 <div class="form-check form-switch setting-switch">
                     <input
                         id="showSyncOffset"
@@ -338,10 +276,7 @@ export default defineComponent({
             </div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="toolbarAutoHide" class="setting-label">Auto-hide Bottom Transport Bar</label>
-                    <span class="setting-desc">Collapse the dock until hovered to maximize score height.</span>
-                </div>
+                <label for="toolbarAutoHide" class="setting-label">Auto-hide Bottom Bar</label>
                 <div class="form-check form-switch setting-switch">
                     <input
                         id="toolbarAutoHide"
@@ -354,18 +289,11 @@ export default defineComponent({
             </div>
         </section>
 
-        <!-- Section 3: Library -->
         <section class="settings-card">
-            <div class="card-section-header">
-                <h2>Library</h2>
-                <p>Control how your tabs are organized on the home page.</p>
-            </div>
+            <div class="card-section-header">Library &amp; Sync</div>
 
             <div class="setting-row">
-                <div class="setting-info">
-                    <label for="groupByArtist" class="setting-label">Group Tabs by Artist</label>
-                    <span class="setting-desc">Organize the All Tabs list under alphabetical artist headers.</span>
-                </div>
+                <label for="groupByArtist" class="setting-label">Group Tabs by Artist</label>
                 <div class="form-check form-switch setting-switch">
                     <input
                         id="groupByArtist"
@@ -376,23 +304,15 @@ export default defineComponent({
                     />
                 </div>
             </div>
-        </section>
-
-        <!-- Section 4: Cloud Sync & Reset -->
-        <section class="settings-card">
-            <div class="card-section-header">
-                <h2>Sync &amp; Reset</h2>
-                <p>Back up your settings to the server or restore factory defaults locally.</p>
-            </div>
 
             <div class="setting-actions">
-                <button type="button" class="btn btn-secondary" :disabled="isProcessing" @click.prevent="loadFromServer">
+                <button type="button" class="btn btn-secondary btn-sm" :disabled="isProcessing" @click.prevent="loadFromServer">
                     Load from Server
                 </button>
-                <button type="button" class="btn btn-primary" :disabled="isProcessing" @click.prevent="saveToServer">
+                <button type="button" class="btn btn-primary btn-sm" :disabled="isProcessing" @click.prevent="saveToServer">
                     Save to Server
                 </button>
-                <button type="button" class="btn btn-outline-danger ms-auto" :disabled="isProcessing" @click.prevent="resetToDefault">
+                <button type="button" class="btn btn-outline-danger btn-sm ms-auto" :disabled="isProcessing" @click.prevent="resetToDefault">
                     Reset Local
                 </button>
             </div>
@@ -402,62 +322,42 @@ export default defineComponent({
 
 <style scoped lang="scss">
 .settings-page {
-    max-width: 780px;
+    max-width: 680px;
+    width: 100%;
     margin: 0 auto;
-    padding: 28px 20px 48px;
-}
-
-.page-header {
-    margin-bottom: 24px;
+    padding: 18px 16px 36px;
 }
 
 .page-title {
-    margin: 0 0 6px;
-    font-size: 1.5rem;
-    font-weight: 650;
-    letter-spacing: -0.025em;
+    margin: 0 0 14px;
+    font-size: 1.15rem;
+    font-weight: 600;
     color: var(--text-primary);
-}
-
-.page-subtitle {
-    margin: 0;
-    font-size: 0.88rem;
-    color: var(--text-muted);
 }
 
 .settings-card {
     background-color: var(--bg-surface);
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-sm);
-    margin-bottom: 20px;
+    border-radius: var(--radius-md);
+    margin-bottom: 14px;
     overflow: hidden;
 }
 
 .card-section-header {
-    padding: 16px 20px;
+    padding: 8px 14px;
+    background-color: var(--bg-elevated);
     border-bottom: 1px solid var(--border-subtle);
-
-    h2 {
-        margin: 0 0 3px;
-        font-size: 0.96rem;
-        font-weight: 650;
-        color: var(--text-primary);
-    }
-
-    p {
-        margin: 0;
-        font-size: 0.8rem;
-        color: var(--text-muted);
-    }
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
 }
 
 .setting-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding: 14px 20px;
+    gap: 12px;
+    padding: 8px 14px;
     border-bottom: 1px solid var(--border-subtle);
 
     &:last-child {
@@ -465,30 +365,19 @@ export default defineComponent({
     }
 }
 
-.setting-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-}
-
 .setting-label {
-    font-size: 0.88rem;
-    font-weight: 550;
+    font-size: 0.84rem;
+    font-weight: 450;
     color: var(--text-primary);
     margin: 0;
     cursor: pointer;
 }
 
-.setting-desc {
-    font-size: 0.78rem;
-    color: var(--text-muted);
-}
-
 .setting-control {
-    width: 210px;
+    width: 190px;
     flex-shrink: 0;
-    font-size: 0.86rem;
+    font-size: 0.82rem;
+    padding: 0.28rem 0.55rem;
 }
 
 .setting-switch {
@@ -496,29 +385,18 @@ export default defineComponent({
     padding: 0;
 
     .form-check-input {
-        width: 2.5rem;
-        height: 1.35rem;
+        width: 2.2rem;
+        height: 1.15rem;
         margin: 0;
         cursor: pointer;
     }
 }
 
 .setting-actions {
-    padding: 16px 20px;
+    padding: 10px 14px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-}
-
-@media (max-width: 640px) {
-    .setting-row {
-        flex-direction: column;
-        align-items: flex-start;
-    }
-
-    .setting-control {
-        width: 100%;
-    }
+    gap: 8px;
 }
 </style>

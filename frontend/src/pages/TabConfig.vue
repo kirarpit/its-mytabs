@@ -935,9 +935,8 @@ export default defineComponent({
         }
 
         &.active {
-            background-color: var(--accent);
-            color: #fff;
-            box-shadow: var(--shadow-sm);
+            background-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
         }
     }
 }
