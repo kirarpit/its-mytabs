@@ -16,6 +16,9 @@ export default defineComponent({
             ready: false,
             isLoggedIn: false,
             searchQuery: "",
+            selectedFolder: "__ALL__",
+            viewMode: "folders",
+            collapsedFolders: {},
             setting: {},
             recentLimit: 20,
         };
@@ -47,16 +50,64 @@ export default defineComponent({
     },
 
     computed: {
-        filteredTabList() {
-            if (!this.searchQuery.trim()) return this.tabList;
+        folderList() {
+            const counts = new Map();
+            let unfiledCount = 0;
+            for (const tab of this.tabList) {
+                const f = (tab.folder || "").trim();
+                if (f) {
+                    counts.set(f, (counts.get(f) || 0) + 1);
+                } else {
+                    unfiledCount++;
+                }
+            }
+            const sorted = Array.from(counts.entries())
+                .sort((a, b) => b[0].localeCompare(a[0]))
+                .map(([name, count]) => ({ name, count }));
+            return { folders: sorted, unfiledCount, hasFolders: sorted.length > 0 };
+        },
 
+        filteredTabList() {
             const query = this.searchQuery.trim().toLowerCase();
 
             return this.tabList.filter((tab) => {
+                const folder = (tab.folder || "").trim();
+                if (this.selectedFolder === "__UNFILED__" && folder) return false;
+                if (this.selectedFolder !== "__ALL__" && this.selectedFolder !== "__UNFILED__" && folder !== this.selectedFolder) {
+                    return false;
+                }
+                if (!query) return true;
                 const title = (tab.title || "").toLowerCase();
                 const artist = (tab.artist || "").toLowerCase();
-                return title.includes(query) || artist.includes(query);
+                return title.includes(query) || artist.includes(query) || folder.toLowerCase().includes(query);
             });
+        },
+
+        groupedByFolder() {
+            const groups = new Map();
+            const unfiled = [];
+
+            for (const tab of this.filteredTabList) {
+                const f = (tab.folder || "").trim();
+                if (!f) {
+                    unfiled.push(tab);
+                    continue;
+                }
+                if (!groups.has(f)) {
+                    groups.set(f, { name: f, tabs: [] });
+                }
+                groups.get(f).tabs.push(tab);
+            }
+
+            const result = Array.from(groups.values()).sort((a, b) => b.name.localeCompare(a.name));
+            for (const g of result) {
+                g.tabs.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+            }
+            if (unfiled.length > 0) {
+                unfiled.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+                result.push({ name: "Unfiled", key: "__UNFILED__", tabs: unfiled });
+            }
+            return result;
         },
 
         favoritedTabs() {
@@ -97,6 +148,13 @@ export default defineComponent({
     },
 
     methods: {
+        toggleFolderCollapse(folderKey) {
+            this.collapsedFolders = {
+                ...this.collapsedFolders,
+                [folderKey]: !this.collapsedFolders[folderKey],
+            };
+        },
+
         handleFavToggled() {
             this.tabList = [...this.tabList];
         },
@@ -142,7 +200,7 @@ export default defineComponent({
                     type="text"
                     class="search-input"
                     v-model="searchQuery"
-                    placeholder="Filter tabs by title or artist..."
+                    placeholder="Filter tabs by title, artist, or folder..."
                     ref="searchInput"
                     aria-label="Search tabs"
                 />
@@ -168,15 +226,98 @@ export default defineComponent({
             </div>
         </div>
 
+        <!-- Folder Filter Bar -->
+        <div class="folder-bar" v-if="folderList.hasFolders">
+            <button
+                type="button"
+                class="folder-pill"
+                :class='{ active: selectedFolder === "__ALL__" }'
+                @click='selectedFolder = "__ALL__"'
+            >
+                All <span class="pill-count">{{ tabList.length }}</span>
+            </button>
+            <button
+                v-for="f in folderList.folders"
+                :key="f.name"
+                type="button"
+                class="folder-pill"
+                :class="{ active: selectedFolder === f.name }"
+                @click="selectedFolder = f.name"
+            >
+                <font-awesome-icon :icon='["fas", "folder"]' class="pill-icon" />
+                {{ f.name }}
+                <span class="pill-count">{{ f.count }}</span>
+            </button>
+            <button
+                v-if="folderList.unfiledCount > 0"
+                type="button"
+                class="folder-pill"
+                :class='{ active: selectedFolder === "__UNFILED__" }'
+                @click='selectedFolder = "__UNFILED__"'
+            >
+                Unfiled <span class="pill-count">{{ folderList.unfiledCount }}</span>
+            </button>
+        </div>
+
         <!-- 2-Column Space-Efficient Layout: Wide Main List + Stacked Recent/Favorites Sidebar -->
         <div class="library-grid">
             <section class="library-panel home-col-tablist">
                 <div class="panel-header">
-                    <span class="panel-title">All Tabs</span>
+                    <span class="panel-title">
+                        <template v-if='selectedFolder === "__ALL__"'>All Tabs</template>
+                        <template v-else-if='selectedFolder === "__UNFILED__"'>Unfiled Tabs</template>
+                        <template v-else>{{ selectedFolder }}</template>
+                    </span>
+                    <div class="view-toggle" v-if='folderList.hasFolders && selectedFolder === "__ALL__"'>
+                        <button
+                            type="button"
+                            class="view-toggle-btn"
+                            :class='{ active: viewMode === "folders" }'
+                            @click='viewMode = "folders"'
+                        >
+                            Folders
+                        </button>
+                        <button
+                            type="button"
+                            class="view-toggle-btn"
+                            :class='{ active: viewMode === "list" }'
+                            @click='viewMode = "list"'
+                        >
+                            List
+                        </button>
+                    </div>
                 </div>
 
                 <div class="panel-body">
-                    <template v-if="this.setting.groupByArtist && groupedTabs.length > 0">
+                    <template v-if='folderList.hasFolders && selectedFolder === "__ALL__" && viewMode === "folders" && groupedByFolder.length > 0'>
+                        <div v-for="group in groupedByFolder" :key="group.key || group.name" class="artist-group">
+                            <button
+                                type="button"
+                                class="artist-header folder-group-header"
+                                @click="toggleFolderCollapse(group.key || group.name)"
+                            >
+                                <span class="folder-group-title">
+                                    <font-awesome-icon :icon='["fas", "folder"]' class="folder-group-icon" />
+                                    {{ group.name }}
+                                </span>
+                                <span class="artist-count">{{ group.tabs.length }}</span>
+                            </button>
+
+                            <template v-if="!collapsedFolders[group.key || group.name]">
+                                <TabItem
+                                    v-for="tab in group.tabs"
+                                    :key="tab.id"
+                                    :tab="tab"
+                                    :show-artist="true"
+                                    :show-folder="false"
+                                    @delete="deleteTab"
+                                    @favToggled="handleFavToggled"
+                                />
+                            </template>
+                        </div>
+                    </template>
+
+                    <template v-else-if="this.setting.groupByArtist && groupedTabs.length > 0">
                         <div v-for="group in groupedTabs" :key="group.displayName" class="artist-group">
                             <div class="artist-header">
                                 <span>{{ group.displayName }}</span>
@@ -188,6 +329,7 @@ export default defineComponent({
                                 :key="tab.id"
                                 :tab="tab"
                                 :show-artist="false"
+                                :show-folder='selectedFolder === "__ALL__"'
                                 @delete="deleteTab"
                                 @favToggled="handleFavToggled"
                             />
@@ -200,6 +342,7 @@ export default defineComponent({
                             :key="tab.id"
                             :tab="tab"
                             :show-artist="true"
+                            :show-folder='selectedFolder === "__ALL__"'
                             @delete="deleteTab"
                             @favToggled="handleFavToggled"
                         />
@@ -232,6 +375,7 @@ export default defineComponent({
                             :key="`recent-${tab.id}`"
                             :tab="tab"
                             :show-artist="true"
+                            :show-folder="true"
                             @delete="deleteTab"
                             @favToggled="handleFavToggled"
                         />
@@ -250,6 +394,7 @@ export default defineComponent({
                             :key="`fav-${tab.id}`"
                             :tab="tab"
                             :show-artist="true"
+                            :show-folder="true"
                             @delete="deleteTab"
                             @favToggled="handleFavToggled"
                         />
@@ -420,6 +565,103 @@ export default defineComponent({
         color: var(--text-muted);
         font-weight: 400;
     }
+}
+
+.folder-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.folder-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+
+    &:hover {
+        background-color: var(--bg-hover);
+        color: var(--text-primary);
+    }
+
+    &.active {
+        background-color: var(--text-primary);
+        border-color: var(--text-primary);
+        color: var(--bg-app);
+
+        .pill-count,
+        .pill-icon {
+            color: var(--bg-app);
+            opacity: 0.85;
+        }
+    }
+
+    .pill-icon {
+        font-size: 0.68rem;
+        color: var(--text-muted);
+    }
+
+    .pill-count {
+        font-size: 0.7rem;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+.view-toggle {
+    display: inline-flex;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+}
+
+.view-toggle-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-weight: 500;
+    padding: 2px 8px;
+    cursor: pointer;
+
+    &.active {
+        background-color: var(--bg-subtle);
+        color: var(--text-primary);
+    }
+}
+
+.folder-group-header {
+    width: 100%;
+    border: none;
+    border-bottom: 1px solid var(--border-subtle);
+    cursor: pointer;
+    text-align: left;
+
+    &:hover {
+        background-color: var(--bg-hover);
+        color: var(--text-primary);
+    }
+}
+
+.folder-group-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.folder-group-icon {
+    font-size: 0.72rem;
+    color: var(--text-muted);
 }
 
 .empty-state {

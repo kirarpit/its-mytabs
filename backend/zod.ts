@@ -9,6 +9,7 @@ export type SignUpData = z.infer<typeof SignUpSchema>;
 
 const title = z.string().min(1);
 const artist = z.string().min(0);
+const folder = z.string().trim().max(120);
 const isPublic = z.boolean();
 const isFav = z.boolean();
 
@@ -16,6 +17,7 @@ export const TabInfoSchema = z.object({
     id: z.string().default("-1"),
     title: title.default("Unknown"),
     artist: artist.default(""),
+    folder: folder.default(""),
     filename: z.string().default("tab.gp"),
     originalFilename: z.string().default("Unknown"),
     createdAt: z.iso.datetime().default(() => new Date().toISOString()),
@@ -30,6 +32,7 @@ export type TabInfo = z.infer<typeof TabInfoSchema>;
 export const UpdateTabInfoSchema = z.object({
     title,
     artist,
+    folder: folder.optional(),
     public: isPublic,
 });
 export type UpdateTabInfo = z.infer<typeof UpdateTabInfoSchema>;
@@ -38,6 +41,11 @@ export const UpdateTabFavSchema = z.object({
     fav: isFav,
 });
 export type UpdateTabFav = z.infer<typeof UpdateTabFavSchema>;
+
+export const UpdateTabFolderSchema = z.object({
+    folder,
+});
+export type UpdateTabFolder = z.infer<typeof UpdateTabFolderSchema>;
 
 const videoID = z.string().min(1);
 const syncMethod = z.enum(["simple", "advanced"]);

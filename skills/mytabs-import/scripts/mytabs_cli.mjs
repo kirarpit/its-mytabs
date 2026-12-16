@@ -226,6 +226,7 @@ async function cmdList(baseUrl, cookie) {
         id: t.id,
         title: t.title,
         artist: t.artist,
+        folder: t.folder || "",
         originalFilename: t.originalFilename,
         url: `${baseUrl}/tab/${t.id}`,
     })), null, 2));
@@ -241,6 +242,7 @@ async function cmdUpload(baseUrl, cookie, filePath, flags) {
     form.append("file", new Blob([buf], { type: "application/octet-stream" }), filename);
     form.append("title", flags.title || path.parse(filename).name);
     form.append("artist", flags.artist || "");
+    if (flags.folder) form.append("folder", flags.folder);
 
     const res = await fetch(`${baseUrl}/api/new-tab`, {
         method: "POST",
@@ -275,6 +277,22 @@ async function cmdReplace(baseUrl, cookie, tabId, filePath) {
     console.log(JSON.stringify({ ok: true, id: tabId, url: `${baseUrl}/tab/${tabId}` }, null, 2));
 }
 
+async function cmdSetFolder(baseUrl, cookie, tabId, folder) {
+    if (!tabId || folder === undefined) {
+        throw new Error("Usage: mytabs_cli.mjs set-folder <id> <folder>");
+    }
+    const res = await fetch(`${baseUrl}/api/tab/${encodeURIComponent(tabId)}/folder`, {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ folder }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+        throw new Error(`Set folder failed (${res.status}): ${JSON.stringify(data)}`);
+    }
+    console.log(JSON.stringify({ ok: true, id: tabId, folder }, null, 2));
+}
+
 async function cmdAddYoutube(baseUrl, cookie, tabId, videoArg) {
     if (!tabId || !videoArg) {
         throw new Error("Usage: mytabs_cli.mjs add-youtube <id> <youtube-url-or-id>");
@@ -300,7 +318,7 @@ async function main() {
     const baseUrl = (flags.url || env.MYTABS_URL || "http://host.docker.internal:47777").replace(/\/$/, "");
 
     if (!cmd || cmd === "--help" || cmd === "-h") {
-        console.log("Usage: mytabs_cli.mjs <validate|clean-gp|list|upload|replace|add-youtube> [args]");
+        console.log("Usage: mytabs_cli.mjs <validate|clean-gp|list|upload|replace|set-folder|add-youtube> [args]");
         process.exit(0);
     }
 
@@ -311,6 +329,7 @@ async function main() {
     if (cmd === "list") return await cmdList(baseUrl, cookie);
     if (cmd === "upload") return await cmdUpload(baseUrl, cookie, positional[0], flags);
     if (cmd === "replace") return await cmdReplace(baseUrl, cookie, positional[0], positional[1]);
+    if (cmd === "set-folder") return await cmdSetFolder(baseUrl, cookie, positional[0], positional[1]);
     if (cmd === "add-youtube") return await cmdAddYoutube(baseUrl, cookie, positional[0], positional[1]);
 
     throw new Error(`Unknown command: ${cmd}`);

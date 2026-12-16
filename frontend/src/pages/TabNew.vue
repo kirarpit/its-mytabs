@@ -13,9 +13,25 @@ export default defineComponent({
     data() {
         return {
             files: [],
+            folder: "",
+            existingFolders: [],
             supportedFormatCommaString,
             isUploading: false,
         };
+    },
+    async mounted() {
+        try {
+            const res = await fetch(baseURL + "/api/tabs", { credentials: "include" });
+            if (res.ok) {
+                const data = await res.json();
+                const folders = new Set(
+                    (data.tabs || []).map((t) => (t.folder || "").trim()).filter(Boolean),
+                );
+                this.existingFolders = Array.from(folders).sort((a, b) => b.localeCompare(a));
+            }
+        } catch {
+            // ignore
+        }
     },
     methods: {
         async upload() {
@@ -42,6 +58,9 @@ export default defineComponent({
                     formData.append("file", file);
                     formData.append("title", score.title);
                     formData.append("artist", score.artist);
+                    if (this.folder.trim()) {
+                        formData.append("folder", this.folder.trim());
+                    }
 
                     const res = await fetch(baseURL + "/api/new-tab", {
                         method: "POST",
@@ -124,6 +143,21 @@ export default defineComponent({
                 <template #title>Drop your tab files here</template>
                 <template #description>Supports {{ supportedFormatCommaString }} (up to 10 files)</template>
             </Vue3Dropzone>
+
+            <div class="mt-3">
+                <label for="newTabFolder" class="form-label">Folder (optional)</label>
+                <input
+                    type="text"
+                    class="form-control"
+                    id="newTabFolder"
+                    list="newTabFoldersList"
+                    v-model="folder"
+                    placeholder="e.g. 2026-12-07 — Dec 7"
+                />
+                <datalist id="newTabFoldersList">
+                    <option v-for="f in existingFolders" :key="f" :value="f" />
+                </datalist>
+            </div>
 
             <button
                 type="button"

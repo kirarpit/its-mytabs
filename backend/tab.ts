@@ -1,7 +1,7 @@
 import { checkAudioFormat, checkFilename, flacToOgg, tabDir } from "./util.ts";
 import * as fs from "@std/fs";
 import * as path from "@std/path";
-import { AudioData, AudioDataSchema, ConfigJSON, ConfigJSONSchema, SyncRequest, TabInfo, TabInfoSchema, UpdateTabFav, UpdateTabInfo, Youtube, YoutubeSchema } from "./zod.ts";
+import { AudioData, AudioDataSchema, ConfigJSON, ConfigJSONSchema, SyncRequest, TabInfo, TabInfoSchema, UpdateTabFav, UpdateTabFolder, UpdateTabInfo, Youtube, YoutubeSchema } from "./zod.ts";
 import { kv } from "./db.ts";
 import sanitize from "sanitize-filename";
 import { supportedAudioFormatList, supportedFormatList } from "./common.ts";
@@ -138,7 +138,7 @@ export async function getAllTabs(): Promise<TabInfo[]> {
     return tabs;
 }
 
-export async function createTab(tabFileData: Uint8Array, ext: string, title: string, artist: string, originalFilename: string) {
+export async function createTab(tabFileData: Uint8Array, ext: string, title: string, artist: string, originalFilename: string, folder = "") {
     const id = await getNextTabID();
     const dir = path.join(tabDir, id.toString());
 
@@ -153,6 +153,7 @@ export async function createTab(tabFileData: Uint8Array, ext: string, title: str
         id: id.toString(),
         title,
         artist,
+        folder,
         filename,
         originalFilename,
         createdAt: new Date().toISOString(),
@@ -323,12 +324,20 @@ async function getNextID(): Promise<number> {
 export async function updateTab(tab: TabInfo, data: UpdateTabInfo) {
     tab.title = data.title;
     tab.artist = data.artist;
+    if (data.folder !== undefined) {
+        tab.folder = data.folder;
+    }
     tab.public = data.public;
     await writeTabInfo(tab);
 }
 
 export async function updateTabFav(tab: TabInfo, data: UpdateTabFav) {
     tab.fav = data.fav;
+    await writeTabInfo(tab);
+}
+
+export async function updateTabFolder(tab: TabInfo, data: UpdateTabFolder) {
+    tab.folder = data.folder;
     await writeTabInfo(tab);
 }
 

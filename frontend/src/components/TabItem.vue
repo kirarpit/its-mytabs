@@ -13,6 +13,10 @@ export default defineComponent({
             type: Boolean,
             default: true,
         },
+        showFolder: {
+            type: Boolean,
+            default: false,
+        },
     },
 
     emits: ["delete", "favToggled"],
@@ -75,6 +79,10 @@ export default defineComponent({
         <router-link class="info" :to="`/tab/${tab.id}`">
             <span class="title">{{ tab.title || "Untitled" }}</span>
             <span class="artist" v-if="showArtist && tab.artist">{{ tab.artist }}</span>
+            <span class="folder-badge" v-if="showFolder && tab.folder">
+                <font-awesome-icon :icon='["fas", "folder"]' class="folder-badge-icon" />
+                {{ tab.folder }}
+            </span>
         </router-link>
 
         <div class="action-buttons" role="group" aria-label="Tab actions">
@@ -157,6 +165,25 @@ export default defineComponent({
             text-overflow: ellipsis;
             white-space: nowrap;
             flex-shrink: 1;
+        }
+
+        .folder-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 0.7rem;
+            color: var(--text-secondary);
+            background-color: var(--bg-subtle);
+            border: 1px solid var(--border-subtle);
+            border-radius: 999px;
+            padding: 1px 7px;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .folder-badge-icon {
+            font-size: 0.64rem;
+            color: var(--text-muted);
         }
     }
 

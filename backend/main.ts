@@ -2,7 +2,7 @@ import { serve, ServerType } from "@hono/node-server";
 import { Context, Hono } from "@hono/hono";
 import * as fs from "@std/fs";
 import { auth, checkLogin, getCurrentSession, isFinishSetup, isLoggedIn } from "./auth.ts";
-import { SignUpSchema, SyncRequestSchema, UpdateTabFavSchema, UpdateTabInfoSchema, YoutubeAddDataSchema } from "./zod.ts";
+import { SignUpSchema, SyncRequestSchema, UpdateTabFavSchema, UpdateTabFolderSchema, UpdateTabInfoSchema, YoutubeAddDataSchema } from "./zod.ts";
 import { db, hasUser, isInitDB, kv, migrate } from "./db.ts";
 import { cors } from "@hono/hono/cors";
 import { serveStatic } from "@hono/hono/deno";
@@ -30,6 +30,7 @@ import {
     updateConfigJSON,
     updateTab,
     updateTabFav,
+    updateTabFolder,
     updateYoutube,
 } from "./tab.ts";
 import { ZodError } from "zod";
@@ -178,17 +179,19 @@ export async function main() {
 
             let title = form.get("title") || fileName;
             let artist = form.get("artist") || "";
+            let folder = form.get("folder") || "";
 
-            // Check title and artist type is string
-            if (typeof title !== "string" || typeof artist !== "string") {
-                throw new Error("Invalid title or artist");
+            // Check title, artist, folder types
+            if (typeof title !== "string" || typeof artist !== "string" || typeof folder !== "string") {
+                throw new Error("Invalid title, artist, or folder");
             }
 
             title = title.trim();
             artist = artist.trim();
+            folder = folder.trim();
 
             const arrayBuffer = await file.arrayBuffer();
-            let id = await createTab(new Uint8Array(arrayBuffer), ext, title, artist, fileName);
+            let id = await createTab(new Uint8Array(arrayBuffer), ext, title, artist, fileName, folder);
 
             return c.json({
                 ok: true,
@@ -322,6 +325,25 @@ export async function main() {
 
             const tab = await getTab(id);
             await updateTabFav(tab, data);
+            return c.json({
+                ok: true,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Update Tab Folder
+    app.post("/api/tab/:id/folder", async (c) => {
+        try {
+            await checkLogin(c);
+            const id = c.req.param("id");
+
+            const body = await c.req.json();
+            const data = UpdateTabFolderSchema.parse(body);
+
+            const tab = await getTab(id);
+            await updateTabFolder(tab, data);
             return c.json({
                 ok: true,
             });

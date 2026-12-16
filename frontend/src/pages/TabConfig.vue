@@ -15,6 +15,7 @@ export default defineComponent({
         return {
             tabID: -1,
             tab: {},
+            existingFolders: [],
             page: "",
             youtubeURL: "",
             youtubeList: [],
@@ -68,10 +69,23 @@ export default defineComponent({
                 await checkFetch(res);
                 const data = await res.json();
                 this.tab = data.tab;
+                if (this.tab.folder === undefined) this.tab.folder = "";
                 this.youtubeList = data.youtubeList;
                 this.audioList = data.audioList;
                 this.filePath = data.filePath;
                 this.showOpenButtons = data.showOpenButtons;
+                try {
+                    const listRes = await fetch(baseURL + "/api/tabs", { credentials: "include" });
+                    if (listRes.ok) {
+                        const listData = await listRes.json();
+                        const folders = new Set(
+                            (listData.tabs || []).map((t) => (t.folder || "").trim()).filter(Boolean),
+                        );
+                        this.existingFolders = Array.from(folders).sort((a, b) => b.localeCompare(a));
+                    }
+                } catch {
+                    // ignore
+                }
             } finally {
                 this.isLoading = false;
             }
@@ -89,6 +103,7 @@ export default defineComponent({
                     body: JSON.stringify({
                         title: this.tab.title,
                         artist: this.tab.artist,
+                        folder: (this.tab.folder || "").trim(),
                         public: this.tab.public,
                     }),
                 });
@@ -623,6 +638,21 @@ export default defineComponent({
                 <div class="mb-3">
                     <label for="tabArtist" class="form-label">Artist</label>
                     <input type="text" class="form-control" id="tabArtist" v-model="tab.artist" />
+                </div>
+
+                <div class="mb-3">
+                    <label for="tabFolder" class="form-label">Folder</label>
+                    <input
+                        type="text"
+                        class="form-control"
+                        id="tabFolder"
+                        list="existingFoldersList"
+                        v-model="tab.folder"
+                        placeholder="e.g. 2026-12-07 — Dec 7 (leave blank for Unfiled)"
+                    />
+                    <datalist id="existingFoldersList">
+                        <option v-for="f in existingFolders" :key="f" :value="f" />
+                    </datalist>
                 </div>
 
                 <div class="mb-4">
