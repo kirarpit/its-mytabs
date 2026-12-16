@@ -5,23 +5,75 @@ import { baseURL, getSetting } from "../app.js";
 import { isLoggedIn } from "../auth-client.js";
 import TabItem from "../components/TabItem.vue";
 
+const HOME_STATE_KEY = "mytabs:homeState";
+
+function loadHomeState() {
+    try {
+        const raw = sessionStorage.getItem(HOME_STATE_KEY);
+        if (!raw) return null;
+        return JSON.parse(raw);
+    } catch {
+        return null;
+    }
+}
+
 export default defineComponent({
     components: {
         TabItem,
     },
 
     data() {
+        const saved = loadHomeState();
         return {
             tabList: [],
             ready: false,
             isLoggedIn: false,
-            searchQuery: "",
-            selectedFolder: "__ALL__",
-            viewMode: "folders",
-            collapsedFolders: {},
+            searchQuery: typeof saved?.searchQuery === "string" ? saved.searchQuery : "",
+            selectedFolder: typeof saved?.selectedFolder === "string" ? saved.selectedFolder : "__ALL__",
+            viewMode: saved?.viewMode === "list" ? "list" : "folders",
+            collapsedFolders: (saved?.collapsedFolders && typeof saved.collapsedFolders === "object")
+                ? saved.collapsedFolders
+                : {},
+            savedScroll: saved?.scroll || null,
+            scrollRaf: null,
+            hasLeftRoute: false,
             setting: {},
             recentLimit: 20,
         };
+    },
+
+    watch: {
+        searchQuery() {
+            this.persistState();
+        },
+        selectedFolder() {
+            this.persistState();
+        },
+        viewMode() {
+            this.persistState();
+        },
+        collapsedFolders: {
+            deep: true,
+            handler() {
+                this.persistState();
+            },
+        },
+    },
+
+    beforeRouteLeave() {
+        this.persistState();
+        this.hasLeftRoute = true;
+    },
+
+    beforeUnmount() {
+        if (!this.hasLeftRoute) {
+            this.persistState();
+        }
+        window.removeEventListener("scroll", this.scheduleScrollPersist);
+        if (this.scrollRaf) {
+            cancelAnimationFrame(this.scrollRaf);
+            this.scrollRaf = null;
+        }
     },
 
     async mounted() {
@@ -37,10 +89,30 @@ export default defineComponent({
             const res = await fetch(baseURL + "/api/tabs", { credentials: "include" });
             const data = await res.json();
             this.tabList = Array.isArray(data.tabs) ? data.tabs : [];
+
+            // Reset selectedFolder only if that folder no longer exists
+            if (this.selectedFolder !== "__ALL__" && this.selectedFolder !== "__UNFILED__") {
+                const exists = this.tabList.some((t) => (t.folder || "").trim() === this.selectedFolder);
+                if (!exists) {
+                    this.selectedFolder = "__ALL__";
+                }
+            } else if (this.selectedFolder === "__UNFILED__") {
+                const hasUnfiled = this.tabList.some((t) => !(t.folder || "").trim());
+                if (!hasUnfiled) {
+                    this.selectedFolder = "__ALL__";
+                }
+            }
+
             this.ready = true;
 
             await this.$nextTick();
-            this.$refs.searchInput?.focus();
+
+            const restoredScroll = this.restoreScroll();
+            window.addEventListener("scroll", this.scheduleScrollPersist, { passive: true });
+
+            if (!restoredScroll && !this.searchQuery) {
+                this.$refs.searchInput?.focus({ preventScroll: true });
+            }
         } catch (error) {
             notify({
                 text: error.message,
@@ -148,6 +220,73 @@ export default defineComponent({
     },
 
     methods: {
+        persistState() {
+            if (this.hasLeftRoute) return;
+            try {
+                const prev = loadHomeState();
+                const scroll = this.ready
+                    ? {
+                        windowY: window.scrollY || 0,
+                        listScrollTop: this.$refs.tabListBody?.scrollTop || 0,
+                        recentScrollTop: this.$refs.recentBody?.scrollTop || 0,
+                        favScrollTop: this.$refs.favBody?.scrollTop || 0,
+                    }
+                    : (prev?.scroll || this.savedScroll || {
+                        windowY: 0,
+                        listScrollTop: 0,
+                        recentScrollTop: 0,
+                        favScrollTop: 0,
+                    });
+
+                sessionStorage.setItem(HOME_STATE_KEY, JSON.stringify({
+                    searchQuery: this.searchQuery,
+                    selectedFolder: this.selectedFolder,
+                    viewMode: this.viewMode,
+                    collapsedFolders: this.collapsedFolders,
+                    scroll,
+                }));
+            } catch {
+                // ignore storage quota/privacy errors
+            }
+        },
+
+        scheduleScrollPersist() {
+            if (this.scrollRaf) return;
+            this.scrollRaf = requestAnimationFrame(() => {
+                this.scrollRaf = null;
+                this.persistState();
+            });
+        },
+
+        restoreScroll() {
+            const s = this.savedScroll;
+            if (!s) return false;
+            const hasAny = (s.windowY || 0) > 0
+                || (s.listScrollTop || 0) > 0
+                || (s.recentScrollTop || 0) > 0
+                || (s.favScrollTop || 0) > 0;
+            if (!hasAny) return false;
+
+            const apply = () => {
+                if (this.$refs.tabListBody && s.listScrollTop) {
+                    this.$refs.tabListBody.scrollTop = s.listScrollTop;
+                }
+                if (this.$refs.recentBody && s.recentScrollTop) {
+                    this.$refs.recentBody.scrollTop = s.recentScrollTop;
+                }
+                if (this.$refs.favBody && s.favScrollTop) {
+                    this.$refs.favBody.scrollTop = s.favScrollTop;
+                }
+                if (s.windowY) {
+                    window.scrollTo({ top: s.windowY, left: 0, behavior: "instant" });
+                }
+            };
+
+            apply();
+            requestAnimationFrame(apply);
+            return true;
+        },
+
         toggleFolderCollapse(folderKey) {
             this.collapsedFolders = {
                 ...this.collapsedFolders,
@@ -217,7 +356,7 @@ export default defineComponent({
 
             <div class="library-bar-right">
                 <span class="total-count">
-                    <template v-if="searchQuery">{{ filteredTabList.length }} / </template>{{ tabList.length }} tabs
+                    <template v-if='searchQuery || selectedFolder !== "__ALL__"'>{{ filteredTabList.length }} / </template>{{ tabList.length }} tabs
                 </span>
                 <router-link to="/new-tab" class="btn btn-primary btn-sm add-tab-btn">
                     <font-awesome-icon :icon='["fas", "plus"]' />
@@ -288,7 +427,7 @@ export default defineComponent({
                     </div>
                 </div>
 
-                <div class="panel-body">
+                <div class="panel-body" ref="tabListBody" @scroll.passive="scheduleScrollPersist">
                     <template v-if='folderList.hasFolders && selectedFolder === "__ALL__" && viewMode === "folders" && groupedByFolder.length > 0'>
                         <div v-for="group in groupedByFolder" :key="group.key || group.name" class="artist-group">
                             <button
@@ -368,7 +507,7 @@ export default defineComponent({
                         <span class="panel-title">Recent</span>
                         <span class="panel-meta">{{ recentTabs.length }}</span>
                     </div>
-                    <div class="panel-body">
+                    <div class="panel-body" ref="recentBody" @scroll.passive="scheduleScrollPersist">
                         <div v-if="recentTabs.length === 0" class="empty-state compact">No recent tabs</div>
                         <TabItem
                             v-for="tab in recentTabs"
@@ -387,7 +526,7 @@ export default defineComponent({
                         <span class="panel-title">Favorites</span>
                         <span class="panel-meta">{{ favoritedTabs.length }}</span>
                     </div>
-                    <div class="panel-body">
+                    <div class="panel-body" ref="favBody" @scroll.passive="scheduleScrollPersist">
                         <div v-if="favoritedTabs.length === 0" class="empty-state compact">No favorites yet</div>
                         <TabItem
                             v-for="tab in favoritedTabs"
