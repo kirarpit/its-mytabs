@@ -15,6 +15,7 @@ export function classicalGuitarFingeringPlugin(): Plugin {
 		const settings = this.settings;
 		if (settings.notation.fingeringMode !== FingeringMode.ScoreDefault) return [];
 		if (settings.notation.elements.get(NotationElement.EffectFingering) === false) return [];
+		if (settings.notation.showRightHandFingering === false) return [];
 		if (GeneralMidi.isPiano(this.bar.staff.track.playbackInfo.program)) return [];
 		if (this.bar.isEmpty) return [];
 
@@ -136,10 +137,18 @@ export function classicalGuitarFingeringPlugin(): Plugin {
             if (!id.includes("alphaTab.core")) return null;
 
             const preNoteTarget =
-                `const symbolRight = FingeringGroupGlyph.fingerToMusicFontSymbol(this.renderer.settings, note.beat, note.rightHandFinger, false);\n\t\tif (symbolRight !== MusicFontSymbol.None) this._addFinger(note, symbolRight);`;
+                `const symbolLeft = FingeringGroupGlyph.fingerToMusicFontSymbol(this.renderer.settings, note.beat, note.leftHandFinger, true);\n\t\tif (symbolLeft !== MusicFontSymbol.None) this._addFinger(note, symbolLeft);\n\t\tconst symbolRight = FingeringGroupGlyph.fingerToMusicFontSymbol(this.renderer.settings, note.beat, note.rightHandFinger, false);\n\t\tif (symbolRight !== MusicFontSymbol.None) this._addFinger(note, symbolRight);`;
 
             const overflowTarget =
                 `calculateOverflows(rendererTop, rendererBottom) {\n\t\tsuper.calculateOverflows(rendererTop, rendererBottom);\n\t\tif (this.bar.isEmpty) return;\n\t\tthis.calculateBeamingOverflows(rendererTop, rendererBottom);\n\t}\n\tget flagsSubElement() {\n\t\treturn BeatSubElement.StandardNotationFlags;\n\t}`;
+
+            const settingsPropTarget = `fingeringMode = 0;`;
+            const serializerToJsonTarget = `o.set("fingeringmode", obj.fingeringMode);`;
+            const serializerSetPropTarget =
+                `case "fingeringmode":\n\t\t\t\tobj.fingeringMode = JsonHelper.parseEnum(v, FingeringMode);\n\t\t\t\treturn true;`;
+            const effectBandShouldTarget = `return beat.notes[0].isFingering;`;
+            const effectBandCreateTarget =
+                `if (note.leftHandFinger !== Fingers.Unknown) {\n\t\t\tfinger = note.leftHandFinger;\n\t\t\tisLeft = true;\n\t\t} else if (note.rightHandFinger !== Fingers.Unknown) finger = note.rightHandFinger;`;
 
             if (!code.includes(preNoteTarget) || !code.includes(overflowTarget)) {
                 return null;
@@ -147,13 +156,44 @@ export function classicalGuitarFingeringPlugin(): Plugin {
 
             let out = code.replace(
                 preNoteTarget,
-                `if (settings.notation.fingeringMode === FingeringMode.ScoreForcePiano || GeneralMidi.isPiano(note.beat.voice.bar.staff.track.playbackInfo.program)) {\n\t\t\tconst symbolRight = FingeringGroupGlyph.fingerToMusicFontSymbol(this.renderer.settings, note.beat, note.rightHandFinger, false);\n\t\t\tif (symbolRight !== MusicFontSymbol.None) this._addFinger(note, symbolRight);\n\t\t}`,
+                `if (settings.notation.showLeftHandFingering !== false) {\n\t\t\tconst symbolLeft = FingeringGroupGlyph.fingerToMusicFontSymbol(this.renderer.settings, note.beat, note.leftHandFinger, true);\n\t\t\tif (symbolLeft !== MusicFontSymbol.None) this._addFinger(note, symbolLeft);\n\t\t}\n\t\tif (settings.notation.showRightHandFingering !== false && (settings.notation.fingeringMode === FingeringMode.ScoreForcePiano || GeneralMidi.isPiano(note.beat.voice.bar.staff.track.playbackInfo.program))) {\n\t\t\tconst symbolRight = FingeringGroupGlyph.fingerToMusicFontSymbol(this.renderer.settings, note.beat, note.rightHandFinger, false);\n\t\t\tif (symbolRight !== MusicFontSymbol.None) this._addFinger(note, symbolRight);\n\t\t}`,
             );
 
             out = out.replace(
                 overflowTarget,
                 `calculateOverflows(rendererTop, rendererBottom) {\n\t\tsuper.calculateOverflows(rendererTop, rendererBottom);\n\t\tif (this.bar.isEmpty) return;\n\t\tthis.calculateBeamingOverflows(rendererTop, rendererBottom);\n\t\tthis._calculateRightHandFingerOverflows(rendererTop, rendererBottom);\n\t}${helperMethods}\n\tget flagsSubElement() {\n\t\treturn BeatSubElement.StandardNotationFlags;\n\t}`,
             );
+
+            if (out.includes(settingsPropTarget)) {
+                out = out.replace(
+                    settingsPropTarget,
+                    `fingeringMode = 0;\n\tshowLeftHandFingering = true;\n\tshowRightHandFingering = true;`,
+                );
+            }
+            if (out.includes(serializerToJsonTarget)) {
+                out = out.replace(
+                    serializerToJsonTarget,
+                    `o.set("fingeringmode", obj.fingeringMode);\n\t\to.set("showlefthandfingering", obj.showLeftHandFingering);\n\t\to.set("showrighthandfingering", obj.showRightHandFingering);`,
+                );
+            }
+            if (out.includes(serializerSetPropTarget)) {
+                out = out.replace(
+                    serializerSetPropTarget,
+                    `case "fingeringmode":\n\t\t\t\tobj.fingeringMode = JsonHelper.parseEnum(v, FingeringMode);\n\t\t\t\treturn true;\n\t\t\tcase "showlefthandfingering":\n\t\t\t\tobj.showLeftHandFingering = Boolean(v);\n\t\t\t\treturn true;\n\t\t\tcase "showrighthandfingering":\n\t\t\t\tobj.showRightHandFingering = Boolean(v);\n\t\t\t\treturn true;`,
+                );
+            }
+            if (out.includes(effectBandShouldTarget)) {
+                out = out.replace(
+                    effectBandShouldTarget,
+                    `const n0 = beat.notes[0];\n\t\tconst hasL = settings.notation.showLeftHandFingering !== false && n0.leftHandFinger !== Fingers.Unknown;\n\t\tconst hasR = settings.notation.showRightHandFingering !== false && n0.rightHandFinger !== Fingers.Unknown;\n\t\treturn hasL || hasR;`,
+                );
+            }
+            if (out.includes(effectBandCreateTarget)) {
+                out = out.replace(
+                    effectBandCreateTarget,
+                    `if (renderer.settings.notation.showLeftHandFingering !== false && note.leftHandFinger !== Fingers.Unknown) {\n\t\t\tfinger = note.leftHandFinger;\n\t\t\tisLeft = true;\n\t\t} else if (renderer.settings.notation.showRightHandFingering !== false && note.rightHandFinger !== Fingers.Unknown) finger = note.rightHandFinger;`,
+                );
+            }
 
             return { code: out, map: null };
         },

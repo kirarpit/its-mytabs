@@ -1055,6 +1055,8 @@ export default defineComponent({
                         // Hide tab rhythm when the score staff is visible (Tab + Score)
                         rhythmMode: alphaTab.TabRhythmMode.Automatic,
                         fingeringMode: this.getAlphaTabFingeringMode(),
+                        showLeftHandFingering: this.setting.showLeftHandFingering !== false,
+                        showRightHandFingering: this.setting.showRightHandFingering !== false,
                         elements: {
                             scoreTitle: false,
                             scoreSubTitle: false,
@@ -2372,8 +2374,12 @@ export default defineComponent({
                 return;
             }
             const mode = this.setting.fingeringMode || "score";
+            const showL = this.setting.showLeftHandFingering !== false;
+            const showR = this.setting.showRightHandFingering !== false;
             this.api.settings.notation.fingeringMode = this.getAlphaTabFingeringMode();
-            this.api.settings.notation.elements.set(NotationElement.EffectFingering, mode !== "hidden");
+            this.api.settings.notation.showLeftHandFingering = showL;
+            this.api.settings.notation.showRightHandFingering = showR;
+            this.api.settings.notation.elements.set(NotationElement.EffectFingering, mode !== "hidden" && (showL || showR));
         },
 
         setScale(scale) {
@@ -2933,6 +2939,38 @@ export default defineComponent({
 
         setFingeringMode(mode) {
             this.setting.fingeringMode = mode;
+            if (mode !== "hidden" && this.setting.showLeftHandFingering === false && this.setting.showRightHandFingering === false) {
+                this.setting.showLeftHandFingering = true;
+                this.setting.showRightHandFingering = true;
+            }
+            this.saveSetting();
+            if (this.api) {
+                this.applyFingeringSettings();
+                this.api.updateSettings();
+                this.api.render();
+            }
+        },
+
+        toggleLeftHandFingering() {
+            const next = this.setting.showLeftHandFingering === false;
+            this.setting.showLeftHandFingering = next;
+            if (next && this.setting.fingeringMode === "hidden") {
+                this.setting.fingeringMode = "score";
+            }
+            this.saveSetting();
+            if (this.api) {
+                this.applyFingeringSettings();
+                this.api.updateSettings();
+                this.api.render();
+            }
+        },
+
+        toggleRightHandFingering() {
+            const next = this.setting.showRightHandFingering === false;
+            this.setting.showRightHandFingering = next;
+            if (next && this.setting.fingeringMode === "hidden") {
+                this.setting.fingeringMode = "score";
+            }
             this.saveSetting();
             if (this.api) {
                 this.applyFingeringSettings();
@@ -3372,10 +3410,14 @@ export default defineComponent({
                     fontDirectory: `${window.location.origin}/font/`,
                 },
                 notation: {
+                    fingeringMode: this.getAlphaTabFingeringMode(),
+                    showLeftHandFingering: this.setting.showLeftHandFingering !== false,
+                    showRightHandFingering: this.setting.showRightHandFingering !== false,
                     elements: {
                         scoreTitle: true,
                         scoreArtist: true,
-                        effectFingering: (this.setting.fingeringMode || "score") !== "hidden",
+                        effectFingering: (this.setting.fingeringMode || "score") !== "hidden" &&
+                            (this.setting.showLeftHandFingering !== false || this.setting.showRightHandFingering !== false),
                     },
                 },
                 display: {
@@ -4370,6 +4412,34 @@ export default defineComponent({
                                 Off
                             </button>
                         </div>
+                    </div>
+
+                    <div class="display-section display-row" v-if='setting.fingeringMode !== "hidden"'>
+                        <span class="display-label mb-0">Left hand (1–4)</span>
+                        <button
+                            type="button"
+                            role="switch"
+                            :aria-checked="setting.showLeftHandFingering !== false"
+                            class="toggle-switch"
+                            :class="{ active: setting.showLeftHandFingering !== false }"
+                            @click="toggleLeftHandFingering"
+                        >
+                            <span class="toggle-knob" />
+                        </button>
+                    </div>
+
+                    <div class="display-section display-row" v-if='setting.fingeringMode !== "hidden"'>
+                        <span class="display-label mb-0">Right hand (p i m a)</span>
+                        <button
+                            type="button"
+                            role="switch"
+                            :aria-checked="setting.showRightHandFingering !== false"
+                            class="toggle-switch"
+                            :class="{ active: setting.showRightHandFingering !== false }"
+                            @click="toggleRightHandFingering"
+                        >
+                            <span class="toggle-knob" />
+                        </button>
                     </div>
 
                     <div class="display-section display-row">

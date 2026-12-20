@@ -19,6 +19,8 @@ export const SettingSchema = z.object({
     barsPerRow: z.number().int().min(-1).max(16).default(-1),
     stretchForce: z.number().min(0.5).max(2).default(1),
     fingeringMode: z.enum(["score", "effect-band", "hidden"]).default("score"),
+    showLeftHandFingering: z.boolean().default(true),
+    showRightHandFingering: z.boolean().default(true),
     visualSyncOffsetMs: z.number().min(-150).max(250).default(0),
     pageWidth: z.enum(["narrow", "page", "wide", "full"]).default("page"),
     pageLayout: z.enum(["single", "double"]).default("single"),

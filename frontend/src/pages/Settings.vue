@@ -28,6 +28,8 @@ export default defineComponent({
                 barsPerRow: -1,
                 stretchForce: 1,
                 fingeringMode: "score",
+                showLeftHandFingering: true,
+                showRightHandFingering: true,
                 visualSyncOffsetMs: 0,
             },
             isProcessing: false,
@@ -188,6 +190,32 @@ export default defineComponent({
                     <option value="effect-band">Effect Band</option>
                     <option value="hidden">Hidden</option>
                 </select>
+            </div>
+
+            <div class="setting-row" v-if='setting.fingeringMode !== "hidden"'>
+                <label for="showLeftHandFingering" class="setting-label">Left-Hand Fingerings (1–4)</label>
+                <div class="form-check form-switch setting-switch">
+                    <input
+                        id="showLeftHandFingering"
+                        class="form-check-input"
+                        type="checkbox"
+                        role="switch"
+                        v-model="setting.showLeftHandFingering"
+                    />
+                </div>
+            </div>
+
+            <div class="setting-row" v-if='setting.fingeringMode !== "hidden"'>
+                <label for="showRightHandFingering" class="setting-label">Right-Hand Fingerings (p i m a)</label>
+                <div class="form-check form-switch setting-switch">
+                    <input
+                        id="showRightHandFingering"
+                        class="form-check-input"
+                        type="checkbox"
+                        role="switch"
+                        v-model="setting.showRightHandFingering"
+                    />
+                </div>
             </div>
 
             <div class="setting-row">
