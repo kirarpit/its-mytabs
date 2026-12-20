@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { alphaTab } from "@coderline/alphatab-vite";
+import { classicalGuitarFingeringPlugin } from "./vite-plugin-classical-fingering";
 import viteCompression from "vite-plugin-compression";
 import { visualizer } from "rollup-plugin-visualizer";
 
@@ -22,6 +23,7 @@ export default defineConfig({
         emptyOutDir: true,
     },
     plugins: [
+        classicalGuitarFingeringPlugin(),
         vue(),
         alphaTab(),
         viteCompression({
@@ -38,6 +40,10 @@ export default defineConfig({
             filename: "../data/stats.html",
         }),
     ],
+
+    worker: {
+        plugins: () => [classicalGuitarFingeringPlugin()],
+    },
 
     server: {
         host: "0.0.0.0",
