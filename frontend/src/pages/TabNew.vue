@@ -4,11 +4,9 @@ import Vue3Dropzone from "@jaxtheprime/vue3-dropzone";
 import "@jaxtheprime/vue3-dropzone/dist/style.css";
 import { notify } from "@kyvg/vue3-notification";
 import { baseURL } from "../app.js";
-import { isLoggedIn } from "../auth-client.js";
+import { getAuthStatus } from "../auth-client.js";
 import {
-    supportedFormatCommaString,
     supportedFormatList,
-    supportedImportSheetFormatCommaString,
     supportedImportSheetFormatList,
 } from "../../../backend/common.js";
 
@@ -21,9 +19,9 @@ export default defineComponent({
             files: [],
             folder: "",
             notes: "",
+            showOptions: false,
             existingFolders: [],
-            supportedFormatCommaString,
-            supportedImportSheetFormatCommaString,
+            authRole: null,
             isUploading: false,
             importJobs: [],
             pollTimer: null,
@@ -42,10 +40,13 @@ export default defineComponent({
         },
     },
     async mounted() {
-        if (!(await isLoggedIn())) {
+        const status = await getAuthStatus();
+        if (!status.loggedIn) {
             this.$router.push("/login");
             return;
         }
+        this.authRole = status.role;
+
         try {
             const res = await fetch(baseURL + "/api/tabs", { credentials: "include" });
             if (res.ok) {
@@ -110,7 +111,7 @@ export default defineComponent({
 
         async upload() {
             if (this.files.length === 0) {
-                notify({ text: "Please select at least one file to upload", type: "error" });
+                notify({ text: "Please select a score to upload", type: "error" });
                 return;
             }
 
@@ -140,24 +141,22 @@ export default defineComponent({
 
                         const respData = await res.json();
                         if (!res.ok || !respData.ok) {
-                            throw new Error(respData.msg || "Sheet import upload failed");
+                            throw new Error(respData.msg || "Upload failed");
                         }
 
                         queuedSheetCount++;
                         notify({
-                            text: `Queued "${file.name}" for AI transcription`,
+                            text: `Got "${file.name}" — converting it into a playable score now!`,
                             type: "success",
                         });
                         return { type: "sheet", job: respData.job };
                     }
 
                     if (!supportedFormatList.includes(ext)) {
-                        throw new Error(
-                            `Unsupported format .${ext}. Use PDF/images or ${supportedFormatCommaString}`,
-                        );
+                        throw new Error(`Sorry, .${ext} files aren't supported yet — try a PDF, photo, or tab file.`);
                     }
 
-                    // Instant digital score upload (Guitar Pro / MusicXML / AlphaTex)
+                    // Instant digital score upload
                     const data = await file.arrayBuffer();
                     const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(
                         new Uint8Array(data),
@@ -185,12 +184,12 @@ export default defineComponent({
 
                     const respData = await res.json();
                     notify({
-                        text: `Uploaded: ${score.artist ? score.artist + " - " : ""}${score.title || file.name}`,
+                        text: `Added: ${score.artist ? score.artist + " - " : ""}${score.title || file.name}`,
                         type: "success",
                     });
                     return { type: "tab", id: respData.id };
                 } catch (err) {
-                    notify({ text: `Error with ${f.file?.name || f.name}: ${err.message}`, type: "error" });
+                    notify({ text: `Could not add ${f.file?.name || f.name}: ${err.message}`, type: "error" });
                     return null;
                 }
             });
@@ -246,9 +245,9 @@ export default defineComponent({
 <template>
     <div class="tab-new-page">
         <div class="page-header">
-            <h1 class="page-title">Add New Score</h1>
+            <h1 class="page-title">Add a Score</h1>
             <p class="page-subtitle">
-                Drop a sheet music PDF/photo for automatic AI transcription, or upload Guitar Pro, MusicXML, or AlphaTex files.
+                Drop any sheet music, photo, PDF, or tab file — everything is handled automatically.
             </p>
         </div>
 
@@ -260,52 +259,65 @@ export default defineComponent({
                 :maxFiles="10"
                 @error="dropzoneError"
             >
-                <template #title>Drop your score or sheet music here</template>
+                <template #title>Drop any score here</template>
                 <template #description>
-                    Sheet music: {{ supportedImportSheetFormatCommaString }} (AI transcription) &bull; Digital tabs: {{ supportedFormatCommaString }}
+                    PDF, photo, or tab file — click to browse or drag and drop
                 </template>
             </Vue3Dropzone>
 
-            <div class="mt-3">
-                <label for="newTabFolder" class="form-label">Folder (optional)</label>
-                <input
-                    type="text"
-                    class="form-control"
-                    id="newTabFolder"
-                    list="newTabFoldersList"
-                    v-model="folder"
-                    placeholder="e.g. Lesson 1, Etudes, or leave blank"
-                />
-                <datalist id="newTabFoldersList">
-                    <option v-for="f in existingFolders" :key="f" :value="f" />
-                </datalist>
-            </div>
-
-            <div class="mt-3" v-if="hasSheetFilesSelected">
-                <label for="sheetNotes" class="form-label">Sheet transcription hint (optional)</label>
-                <input
-                    type="text"
-                    class="form-control"
-                    id="sheetNotes"
-                    v-model="notes"
-                    placeholder='e.g. "Page 2 only" or piece title / composer'
-                />
-                <div class="sheet-hint-text">
-                    PDFs and photos are automatically transcribed into playable scores with fingerings (typically 1–3 minutes). You can browse or play other scores while it works.
-                </div>
+            <div class="sheet-hint-text mt-2" v-if="hasSheetFilesSelected">
+                Sheet music PDFs and photos are converted into playable scores automatically (usually 1–3 minutes). You can keep browsing while it runs.
             </div>
 
             <button
                 type="button"
                 @click="upload"
                 class="btn btn-primary w-100 mt-3 upload-btn"
-                :disabled="isUploading"
+                :disabled="isUploading || files.length === 0"
             >
                 <font-awesome-icon :icon='["fas", "cloud-arrow-up"]' class="me-2" />
-                {{ isUploading ? "Uploading..." : (hasSheetFilesSelected ? "Upload & Transcribe" : "Upload Score") }}
+                {{ isUploading ? "Uploading..." : "Add Score" }}
             </button>
 
-            <div class="templates-bar">
+            <div class="options-toggle-row">
+                <button
+                    type="button"
+                    class="options-toggle-btn"
+                    @click="showOptions = !showOptions"
+                >
+                    {{ showOptions ? "Hide optional details" : "Add folder or page note (optional)" }}
+                </button>
+            </div>
+
+            <div class="optional-fields" v-if="showOptions">
+                <div class="mt-2">
+                    <label for="newTabFolder" class="form-label">Folder (optional)</label>
+                    <input
+                        type="text"
+                        class="form-control"
+                        id="newTabFolder"
+                        list="newTabFoldersList"
+                        v-model="folder"
+                        placeholder="e.g. Etudes, Beginner Pieces, or leave blank"
+                    />
+                    <datalist id="newTabFoldersList">
+                        <option v-for="f in existingFolders" :key="f" :value="f" />
+                    </datalist>
+                </div>
+
+                <div class="mt-3">
+                    <label for="sheetNotes" class="form-label">Note or page hint (optional)</label>
+                    <input
+                        type="text"
+                        class="form-control"
+                        id="sheetNotes"
+                        v-model="notes"
+                        placeholder='e.g. "Page 2 only" or piece title'
+                    />
+                </div>
+            </div>
+
+            <div class="templates-bar" v-if='authRole === "owner"'>
                 <span class="templates-label">Or start blank:</span>
                 <div class="template-actions">
                     <button
@@ -330,10 +342,10 @@ export default defineComponent({
             </div>
         </section>
 
-        <!-- AI Sheet Music Transcription Queue -->
+        <!-- Sheet Music Conversion Queue -->
         <section class="surface-card jobs-card" v-if="importJobs.length > 0">
             <div class="jobs-header">
-                <h2 class="section-title mb-0">AI Sheet Music Imports</h2>
+                <h2 class="section-title mb-0">Processing Scores</h2>
                 <span class="jobs-sub" v-if="hasActiveJobs">Auto-updating...</span>
             </div>
 
@@ -350,7 +362,7 @@ export default defineComponent({
                                     job.status === "queued"
                                         ? "Queued"
                                         : job.status === "processing"
-                                        ? "Transcribing"
+                                        ? "Converting"
                                         : job.status === "done"
                                         ? "Ready"
                                         : "Failed"
@@ -384,7 +396,7 @@ export default defineComponent({
             </div>
         </section>
 
-        <section class="surface-card resources-card">
+        <section class="surface-card resources-card" v-if='authRole === "owner"'>
             <h2 class="section-title">Free Tab Resources</h2>
             <div class="resources-grid">
                 <a href="https://www.ultimate-guitar.com/" target="_blank" rel="noopener" class="resource-item">
@@ -415,7 +427,7 @@ export default defineComponent({
 
 <style scoped lang="scss">
 .tab-new-page {
-    max-width: 760px;
+    max-width: 720px;
     margin: 0 auto;
     padding: 28px 20px 48px;
 }
@@ -434,7 +446,7 @@ export default defineComponent({
 
 .page-subtitle {
     margin: 0;
-    font-size: 0.88rem;
+    font-size: 0.9rem;
     color: var(--text-muted);
 }
 
@@ -444,14 +456,39 @@ export default defineComponent({
 }
 
 .sheet-hint-text {
-    margin-top: 6px;
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     color: var(--text-muted);
 }
 
 .upload-btn {
-    height: 42px;
-    font-size: 0.92rem;
+    height: 44px;
+    font-size: 0.94rem;
+    font-weight: 600;
+}
+
+.options-toggle-row {
+    margin-top: 12px;
+    text-align: center;
+}
+
+.options-toggle-btn {
+    background: none;
+    border: none;
+    padding: 4px 8px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    cursor: pointer;
+
+    &:hover {
+        color: var(--text-primary);
+        text-decoration: underline;
+    }
+}
+
+.optional-fields {
+    margin-top: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
 }
 
 .templates-bar {
