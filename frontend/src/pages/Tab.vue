@@ -3442,15 +3442,6 @@ export default defineComponent({
                 return;
             }
 
-            let barIdx = 0;
-            for (let i = 0; i < masterBars.length; i++) {
-                if ((masterBars[i].start ?? 0) <= savedTick) {
-                    barIdx = i;
-                } else {
-                    break;
-                }
-            }
-
             const lastBar = masterBars[masterBars.length - 1];
             const maxTick = (lastBar.start ?? 0) + (lastBar.calculateDuration?.() ?? 3840);
             const clampedTick = Math.max(0, Math.min(savedTick, maxTick));
@@ -3466,15 +3457,6 @@ export default defineComponent({
                 if (bb) {
                     this.flipToBeatSpread(bb);
                 }
-            }
-
-            if (barIdx > 0) {
-                notify({
-                    type: "info",
-                    title: "Resumed position",
-                    text: `Bar ${barIdx + 1} (press Home to restart)`,
-                    duration: 2600,
-                });
             }
         },
 
