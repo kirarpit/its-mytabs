@@ -71,6 +71,7 @@ These rules prevent the most common classical guitar rendering bugs in `its-myta
 6. **No clef-crossing slurs**: Use **shift slide (`ss`)** instead of legato slide (`sl`) when sliding across a barline / system break.
 7. **Track header cleanliness**: For solo guitar pieces, keep the short track name empty (`\track "Classical Guitar"` with no rotated short label) so the left margin stays clean.
 8. **Natural harmonics**: Use `{nh}` on the harmonic fret (e.g., `7.5{nh string lf 4}`) with `{txt "arm. VII"}`.
+9. **Beaming & arpeggio grouping (`\beaming`)**: Match the original edition's beam groupings! In 4/4 arpeggio etudes (e.g., `r.8` + 7 eighth notes per bar), AlphaTab's default 2+2+2+2 beaming creates an awkward isolated flagged eighth note after the rest; add `\beaming (8 4 4) \beaming (16 8 8)` in bar 1 (or beat-level `{beam merge}` / `{beam split}`) to produce clean half-bar 3+4 extended beams matching published classical guitar editions.
 
 ---
 
