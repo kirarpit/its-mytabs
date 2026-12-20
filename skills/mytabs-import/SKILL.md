@@ -61,7 +61,7 @@ These rules prevent the most common classical guitar rendering bugs in `its-myta
      - **`lf 3` → `2` (Middle finger)**
      - **`lf 4` → `3` (Ring finger)**
      - **`lf 5` → `4` (Pinky)**
-   - Right-hand fingerings (`rf`): `rf 1` = `p`, `rf 2` = `i`, `rf 3` = `m`, `rf 4` = `a`, `rf 5` = `c`.
+   - **Right-hand fingerings (`rf`)**: ALWAYS encode `p i m a c` using AlphaTex's native note-level `rf` (`rf 1` = `p`, `rf 2` = `i`, `rf 3` = `m`, `rf 4` = `a`, `rf 5` = `c`) — **NEVER** use beat text `{txt "m"}` / `{txt "i"}` / `{txt "a"}` / `{txt "p"}`! `its-mytabs` includes a custom classical-guitar engraving pass (`vite-plugin-classical-fingering.ts`) that renders `lf` (`1–4`) cleanly beside each notehead, `rf` (`i m a c`) centered right above the beam/stem tip (stacked cleanly for chords, below volta brackets), and `rf 1` (`p`) right below the bass stem, while toggling cleanly with Display → `Fingerings`.
 2. **String numbers (`①–⑥`)**: Add `string` inside note braces (e.g. `7.2{string lf 5}`).
 3. **Barré brackets (`II-----┐`)**: Add `barre (FRET full)` or `barre (FRET half)` inside beat braces (e.g. `4.1{lf 4}.2{d barre (2 full)}`).
 4. **No hanging `f`s**: Guitar Pro / AlphaTab puts default `DynamicValue.F` on every voice independently, causing staggered floating `f`s on polyphonic guitar scores. Always include `\hideDynamics` in AlphaTex unless the piece has genuine dynamic changes (`p`, `mp`, `mf`, `f`, `ff`).
