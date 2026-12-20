@@ -28,12 +28,20 @@ Keep `its-mytabs` focused on fast rendering & playback. All research, PDF readin
    - Prefer **AlphaTex (`.tex`)** or **MusicXML (`.xml` / `.mxl`)** when you need to edit or inject fingerings, barrés, and string numbers — they are plain text, diffable, and natively rendered by `alphaTab 1.8.4`.
 
 2. **PDF Sheet Music → Clean Fingered AlphaTex / MusicXML**
-   - When given a **PDF URL or file** (e.g., Classical Guitar Shed, IMSLP, personal method books):
-     1. Download the PDF and inspect **every page visually** (read the PDF directly or render pages to high-res PNGs).
-     2. Check if a base GP/MusicXML score for the same arrangement already exists — if so, convert it to AlphaTex with `mytabs_cli.mjs clean-gp <in> <out.tex>` and reconcile bar-by-bar against the PDF screenshots!
-     3. If no base digital score exists:
-        - Run OMR if installed (`audiveris`, `homr`, `oemer`) to generate draft MusicXML, **OR** transcribe directly into AlphaTex bar-by-bar (especially reliable when the PDF includes TAB + Standard Notation).
-        - **Always perform Vision QA**: read the PDF pages carefully and inject every **left-hand fingering (`1–4`)**, **right-hand fingering (`p i m a`)**, **circled string number (`①–⑥`)**, **barré bracket (`II`, `IV`, `V`, `VII`, `IX`, `X`)**, **harmonic**, **fermata**, **repeat/volta**, and **expression marking** (`ritard.`, `a tempo`, `marc.`, `cresc.`, `D.S. al Fine`) — OMR engines routinely drop these.
+   - When given a **PDF URL or file** (e.g., Classical Guitar Shed, IMSLP, RCM books, personal method books):
+     1. **Never transcribe directly from a full-page photo or tiny page thumbnail!** Always extract the full-resolution image (via `pypdf` / `pdftoppm`), rotate upright if sideways, and **crop into zoomed per-system (or 2–3 bar) strips** with `PIL` so every ledger line, accidental, tie, and fingering is unmistakable.
+     2. Check if a base GP/MusicXML score for the same arrangement already exists — if so, convert it to AlphaTex with `mytabs_cli.mjs clean-gp <in> <out.tex>` and reconcile bar-by-bar against the zoomed system crops.
+     3. If transcribing directly into AlphaTex bar-by-bar:
+        - **Verify every bass ledger line explicitly** against standard guitar treble clef (sounds 1 octave lower than written):
+          - Space below 1st staff line = **D4** (`0.4`)
+          - 1st ledger line below = **C4** (`3.5`) / **C♯4** (`4.5`)
+          - Space below 1st ledger line = **B3** (`2.5`)
+          - 2nd ledger line below = **A3** (`0.5`) / **A♯3** (`1.5`)
+          - Space below 2nd ledger line = **G3** (`3.6`) / **G♯3** (`4.6`)
+          - 3rd ledger line below = **F3** (`1.6`) / **F♯3** (`2.6`)
+          - Space below 3rd ledger line = **E3** (`0.6`, open 6th string — the #1 most misread note when reading unzoomed scans!)
+        - **Harmonic sanity check**: Read the resulting bass + melody chord progression bar by bar (`I – ii – V6 – I – vi...`). If a bass note produces an unexplained clash (e.g., G3 under an E-minor arpeggio), immediately zoom 4× on that bar's ledger lines and re-count them.
+        - **Include all editorial markings**: Inject every **left-hand fingering (`1–4`)**, **right-hand fingering (`p i m a`)**, **circled string number (`①–⑥`)**, **barré bracket (`II`, `IV`, `V`, `VII`, `IX`, `X`)**, **harmonic**, **explicit accidental (`{acc ForceSharp}` / `{acc ForceNatural}`)**, **fermata**, **repeat/volta**, **layout (`\systemsLayout`)**, and **expression marking** (`ritard.`, `a tempo`, `marc.`, `cresc.`, `D.S. al Fine`).
 
 3. **Audio / YouTube Fallback (or Cross-Check)**
    - When no sheet music exists or rhythm/tempo is ambiguous:
@@ -56,8 +64,10 @@ These rules prevent the most common classical guitar rendering bugs in `its-myta
    - Right-hand fingerings (`rf`): `rf 1` = `p`, `rf 2` = `i`, `rf 3` = `m`, `rf 4` = `a`, `rf 5` = `c`.
 2. **String numbers (`①–⑥`)**: Add `string` inside note braces (e.g. `7.2{string lf 5}`).
 3. **Barré brackets (`II-----┐`)**: Add `barre (FRET full)` or `barre (FRET half)` inside beat braces (e.g. `4.1{lf 4}.2{d barre (2 full)}`).
-4. **No hanging `f`s**: Guitar Pro puts default `DynamicValue.F` on every voice independently, causing staggered floating `f`s on polyphonic guitar scores. Always include `\hideDynamics` in AlphaTex unless the piece has genuine dynamic changes (`p`, `mp`, `mf`, `f`, `ff`).
-5. **No floating rests on pickup / tacit bars**: Leave secondary voices empty (`|`) on pickup (`\ac`) or single-voice bars instead of writing `r.4`.
+4. **No hanging `f`s**: Guitar Pro / AlphaTab puts default `DynamicValue.F` on every voice independently, causing staggered floating `f`s on polyphonic guitar scores. Always include `\hideDynamics` in AlphaTex unless the piece has genuine dynamic changes (`p`, `mp`, `mf`, `f`, `ff`).
+5. **No duplicate beat-1 bass attacks or floating rests**:
+   - When Voice 2 holds a bass note on beat 1 (e.g., half note `0.4.2`) and Voice 1 enters on the `&` of beat 1 with eighth notes, NEVER duplicate the bass note (`0.4.8`) in Voice 1 — that causes double noteheads in Score mode and double-plucked audio. Use `r.8` in Voice 1 instead.
+   - Leave secondary voices empty (`|`) on pickup (`\ac`) or single-voice bars instead of writing unnecessary full-bar rests.
 6. **No clef-crossing slurs**: Use **shift slide (`ss`)** instead of legato slide (`sl`) when sliding across a barline / system break.
 7. **Track header cleanliness**: For solo guitar pieces, keep the short track name empty (`\track "Classical Guitar"` with no rotated short label) so the left margin stays clean.
 8. **Natural harmonics**: Use `{nh}` on the harmonic fret (e.g., `7.5{nh string lf 4}`) with `{txt "arm. VII"}`.
@@ -92,11 +102,18 @@ node skills/mytabs-import/scripts/mytabs_cli.mjs add-youtube 3 "https://youtu.be
 
 ---
 
-## Required E2E Verification Before Reporting Done
+## Required E2E Verification Before Reporting Done (NON-NEGOTIABLE)
 
-Never hand off a score blindly! Always verify:
-1. **`validate` passes** with `ok: true` and `durationWarnings: []`.
-2. **Visual inspection**: Open the uploaded `/tab/<id>` in headless Chromium, switch to **Score** and **Score+Tab** modes (Light & Dark), screenshot the rendered pages, and compare against the source PDF/reference to verify:
-   - Zero hanging `f`s, zero floating stray rests, zero clef-crossing slurs.
-   - Left-hand fingerings (`1–4`), barré brackets (`II`, `VII`, ...), string numbers (`①–⑥`), and expressions render cleanly and toggle properly with Display → `Fingerings` (`Score` / `Band` / `Off`).
-3. **Playback & sync check**: Press Play in headless Chromium, confirm non-zero continuous WebAudio output (`badAudio === 0`) and smooth cursor motion (`0` backward jumps / `0` console errors).
+Never hand off a transcribed score after only checking syntax! Always complete ALL three gates:
+
+1. **Strict CLI validation (`mytabs_cli.mjs validate`)**:
+   - Must pass with `"ok": true`, `"durationWarnings": []`, and `"uniformDefaultFWarning": false`.
+2. **Side-by-side Visual Score Diff (Headless Chromium)**:
+   - After uploading/replacing `/tab/<id>`, open it in headless Chromium (e.g. `/opt/hermes/tools/chromium-1254/chrome-linux64/chrome`), switch Display → **Score** (Light theme) and **Score+Tab**, capture full-page screenshots, and **visually read the rendered Score screenshot alongside your zoomed source crops**.
+   - Compare **every single bar** for:
+     - Exact bass ledger lines (E3 vs F3 vs G3 vs A3 vs B3 vs C4 vs D4) and harmonic correctness
+     - Exact melody noteheads, accidentals (sharps/naturals/flats), cross-barline ties, and repeats/voltas
+     - Zero hanging `f`s, zero overlapping rests/noteheads, zero clef-crossing slurs, zero orphan trailing bars
+     - Left-hand fingerings (`1–4`), right-hand fingerings (`p i m a`), barré brackets, and string numbers rendering cleanly
+   - If ANY note, tie, ledger line, or fingering differs from the source scan, fix the `.tex` file, re-validate, `replace <id>`, and re-screenshot until it matches bar for bar!
+3. **Playback & console sanity check**: Confirm `0` console/page errors on `/tab/<id>` (and when testing playback changes, confirm continuous non-zero WebAudio output and smooth cursor motion).
