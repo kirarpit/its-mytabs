@@ -139,7 +139,7 @@ export function classicalGuitarFingeringPlugin(): Plugin {
                 `const symbolRight = FingeringGroupGlyph.fingerToMusicFontSymbol(this.renderer.settings, note.beat, note.rightHandFinger, false);\n\t\tif (symbolRight !== MusicFontSymbol.None) this._addFinger(note, symbolRight);`;
 
             const overflowTarget =
-                `calculateOverflows(rendererTop, rendererBottom) {\n\t\tsuper.calculateOverflows(rendererTop, rendererBottom);\n\t\tif (this.bar.isEmpty) return;\n\t\tthis.calculateBeamingOverflows(rendererTop, rendererBottom);\n\t}`;
+                `calculateOverflows(rendererTop, rendererBottom) {\n\t\tsuper.calculateOverflows(rendererTop, rendererBottom);\n\t\tif (this.bar.isEmpty) return;\n\t\tthis.calculateBeamingOverflows(rendererTop, rendererBottom);\n\t}\n\tget flagsSubElement() {\n\t\treturn BeatSubElement.StandardNotationFlags;\n\t}`;
 
             if (!code.includes(preNoteTarget) || !code.includes(overflowTarget)) {
                 return null;
@@ -152,7 +152,7 @@ export function classicalGuitarFingeringPlugin(): Plugin {
 
             out = out.replace(
                 overflowTarget,
-                `calculateOverflows(rendererTop, rendererBottom) {\n\t\tsuper.calculateOverflows(rendererTop, rendererBottom);\n\t\tif (this.bar.isEmpty) return;\n\t\tthis.calculateBeamingOverflows(rendererTop, rendererBottom);\n\t\tthis._calculateRightHandFingerOverflows(rendererTop, rendererBottom);\n\t}${helperMethods}`,
+                `calculateOverflows(rendererTop, rendererBottom) {\n\t\tsuper.calculateOverflows(rendererTop, rendererBottom);\n\t\tif (this.bar.isEmpty) return;\n\t\tthis.calculateBeamingOverflows(rendererTop, rendererBottom);\n\t\tthis._calculateRightHandFingerOverflows(rendererTop, rendererBottom);\n\t}${helperMethods}\n\tget flagsSubElement() {\n\t\treturn BeatSubElement.StandardNotationFlags;\n\t}`,
             );
 
             return { code: out, map: null };
