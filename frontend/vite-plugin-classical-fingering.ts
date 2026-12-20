@@ -150,6 +150,12 @@ export function classicalGuitarFingeringPlugin(): Plugin {
             const effectBandCreateTarget =
                 `if (note.leftHandFinger !== Fingers.Unknown) {\n\t\t\tfinger = note.leftHandFinger;\n\t\t\tisLeft = true;\n\t\t} else if (note.rightHandFinger !== Fingers.Unknown) finger = note.rightHandFinger;`;
 
+            const preNotesLeadTarget =
+                `if (!fingering.isEmpty) {\n\t\t\tif (!this.isEmpty) this.addNormal(new SpacingGlyph(0, 0, this.renderer.smuflMetrics.preNoteEffectPadding * (this.container.beat.graceType !== GraceType.None ? EngravingSettings.GraceScale : 1)));\n\t\t\tthis.addEffect(fingering);\n\t\t\tthis.addNormal(new SpacingGlyph(0, 0, this.renderer.smuflMetrics.preNoteEffectPadding * (this.container.beat.graceType !== GraceType.None ? EngravingSettings.GraceScale : 1)));\n\t\t}\n\t\tif (!ghost.isEmpty) this.addEffect(ghost);\n\t\tif (!accidentals.isEmpty) {\n\t\t\tthis.accidentals = accidentals;\n\t\t\tif (!this.isEmpty) this.addNormal(new SpacingGlyph(0, 0, this.renderer.smuflMetrics.preNoteEffectPadding * (this.container.beat.graceType !== GraceType.None ? EngravingSettings.GraceScale : 1)));\n\t\t\tthis.addNormal(accidentals);\n\t\t\tthis.addNormal(new SpacingGlyph(0, 0, this.renderer.smuflMetrics.preNoteEffectPadding * (this.container.beat.graceType !== GraceType.None ? EngravingSettings.GraceScale : 1)));\n\t\t}`;
+
+            const buildOnTimeTarget =
+                `let springX = sortedSprings[0].preSpringWidth;\n\t\tfor (let i = 0; i < sortedSprings.length; i++) {\n\t\t\tpositions.set(sortedSprings[i].timePosition, springX);\n\t\t\tspringX += this._calculateWidth(force, sortedSprings[i].springConstant);\n\t\t}\n\t\treturn positions;`;
+
             if (!code.includes(preNoteTarget) || !code.includes(overflowTarget)) {
                 return null;
             }
@@ -192,6 +198,18 @@ export function classicalGuitarFingeringPlugin(): Plugin {
                 out = out.replace(
                     effectBandCreateTarget,
                     `if (renderer.settings.notation.showLeftHandFingering !== false && note.leftHandFinger !== Fingers.Unknown) {\n\t\t\tfinger = note.leftHandFinger;\n\t\t\tisLeft = true;\n\t\t} else if (renderer.settings.notation.showRightHandFingering !== false && note.rightHandFinger !== Fingers.Unknown) finger = note.rightHandFinger;`,
+                );
+            }
+            if (out.includes(preNotesLeadTarget)) {
+                out = out.replace(
+                    preNotesLeadTarget,
+                    `const _preScale = this.container.beat.graceType !== GraceType.None ? EngravingSettings.GraceScale : 1;\n\t\tif (!fingering.isEmpty) {\n\t\t\tthis.addNormal(new SpacingGlyph(0, 0, this.renderer.smuflMetrics.preNoteEffectPadding * (this.isEmpty ? 0.85 : 1) * _preScale));\n\t\t\tthis.addEffect(fingering);\n\t\t\tthis.addNormal(new SpacingGlyph(0, 0, this.renderer.smuflMetrics.preNoteEffectPadding * _preScale));\n\t\t}\n\t\tif (!ghost.isEmpty) this.addEffect(ghost);\n\t\tif (!accidentals.isEmpty) {\n\t\t\tthis.accidentals = accidentals;\n\t\t\tthis.addNormal(new SpacingGlyph(0, 0, this.renderer.smuflMetrics.preNoteEffectPadding * (this.isEmpty ? 0.85 : 1) * _preScale));\n\t\t\tthis.addNormal(accidentals);\n\t\t\tthis.addNormal(new SpacingGlyph(0, 0, this.renderer.smuflMetrics.preNoteEffectPadding * _preScale));\n\t\t}`,
+                );
+            }
+            if (out.includes(buildOnTimeTarget)) {
+                out = out.replace(
+                    buildOnTimeTarget,
+                    `const _n = sortedSprings.length;\n\t\tconst _widths = new Array(_n);\n\t\tconst _mins = new Array(_n);\n\t\tlet _deficit = 0;\n\t\tlet _surplus = 0;\n\t\tfor (let i = 0; i < _n; i++) {\n\t\t\tconst _w = this._calculateWidth(force, sortedSprings[i].springConstant);\n\t\t\t_widths[i] = _w;\n\t\t\tconst _req = i === _n - 1 ? sortedSprings[i].postSpringWidth : sortedSprings[i].postSpringWidth + sortedSprings[i + 1].preSpringWidth;\n\t\t\t_mins[i] = _req;\n\t\t\tif (_w < _req) _deficit += _req - _w;\n\t\t\telse _surplus += _w - _req;\n\t\t}\n\t\tif (_deficit > 0 && _surplus > 0) {\n\t\t\tconst _shrinkRatio = Math.min(1, _deficit / _surplus);\n\t\t\tconst _fillRatio = _surplus >= _deficit ? 1 : _surplus / _deficit;\n\t\t\tfor (let i = 0; i < _n; i++) {\n\t\t\t\tif (_widths[i] < _mins[i]) _widths[i] += (_mins[i] - _widths[i]) * _fillRatio;\n\t\t\t\telse _widths[i] -= (_widths[i] - _mins[i]) * _shrinkRatio;\n\t\t\t}\n\t\t}\n\t\tlet springX = sortedSprings[0].preSpringWidth;\n\t\tfor (let i = 0; i < _n; i++) {\n\t\t\tpositions.set(sortedSprings[i].timePosition, springX);\n\t\t\tspringX += _widths[i];\n\t\t}\n\t\treturn positions;`,
                 );
             }
 
