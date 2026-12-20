@@ -114,7 +114,7 @@ async function writeConfigJSON(id: string, config: ConfigJSON): Promise<void> {
     await Deno.writeTextFile(configPath, JSON.stringify(config, null, 2));
 }
 
-export async function getAllTabs(): Promise<TabInfo[]> {
+export async function getAllTabs(owner?: string): Promise<TabInfo[]> {
     const tabs: TabInfo[] = [];
 
     // Scan the tabs folder
@@ -127,7 +127,7 @@ export async function getAllTabs(): Promise<TabInfo[]> {
         const id = entry.name;
         const tab = await getOrCreateTab(id);
 
-        if (tab) {
+        if (tab && (!owner || tab.owner === owner)) {
             tabs.push(tab);
         }
     }
@@ -138,7 +138,7 @@ export async function getAllTabs(): Promise<TabInfo[]> {
     return tabs;
 }
 
-export async function createTab(tabFileData: Uint8Array, ext: string, title: string, artist: string, originalFilename: string, folder = "") {
+export async function createTab(tabFileData: Uint8Array, ext: string, title: string, artist: string, originalFilename: string, folder = "", owner = "owner") {
     const id = await getNextTabID();
     const dir = path.join(tabDir, id.toString());
 
@@ -151,6 +151,7 @@ export async function createTab(tabFileData: Uint8Array, ext: string, title: str
     // Create config.json
     const tab: TabInfo = TabInfoSchema.parse({
         id: id.toString(),
+        owner,
         title,
         artist,
         folder,

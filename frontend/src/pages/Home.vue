@@ -39,6 +39,8 @@ export default defineComponent({
             hasLeftRoute: false,
             setting: {},
             recentLimit: 20,
+            importJobs: [],
+            importPollTimer: null,
         };
     },
 
@@ -73,6 +75,10 @@ export default defineComponent({
         if (this.scrollRaf) {
             cancelAnimationFrame(this.scrollRaf);
             this.scrollRaf = null;
+        }
+        if (this.importPollTimer) {
+            clearInterval(this.importPollTimer);
+            this.importPollTimer = null;
         }
     },
 
@@ -113,6 +119,9 @@ export default defineComponent({
             if (!restoredScroll && !this.searchQuery) {
                 this.$refs.searchInput?.focus({ preventScroll: true });
             }
+
+            await this.fetchImportJobs();
+            this.ensureImportPolling();
         } catch (error) {
             notify({
                 text: error.message,
@@ -298,6 +307,72 @@ export default defineComponent({
             this.tabList = [...this.tabList];
         },
 
+        async reloadTabs() {
+            try {
+                const res = await fetch(baseURL + "/api/tabs", { credentials: "include" });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (Array.isArray(data.tabs)) {
+                    this.tabList = data.tabs;
+                }
+            } catch {
+                // ignore
+            }
+        },
+
+        async fetchImportJobs() {
+            try {
+                const res = await fetch(baseURL + "/api/import-jobs", { credentials: "include" });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (!data.ok || !Array.isArray(data.jobs)) return;
+
+                const prevDoneIds = new Set(
+                    this.importJobs.filter((j) => j.status === "done").map((j) => j.id),
+                );
+                this.importJobs = data.jobs;
+
+                const newlyDone = this.importJobs.some(
+                    (j) => j.status === "done" && !prevDoneIds.has(j.id),
+                );
+                if (newlyDone) {
+                    await this.reloadTabs();
+                }
+            } catch {
+                // ignore
+            }
+        },
+
+        ensureImportPolling() {
+            const hasActive = this.importJobs.some((j) => j.status === "queued" || j.status === "processing");
+            if (hasActive && !this.importPollTimer) {
+                this.importPollTimer = setInterval(async () => {
+                    await this.fetchImportJobs();
+                    const stillActive = this.importJobs.some(
+                        (j) => j.status === "queued" || j.status === "processing",
+                    );
+                    if (!stillActive && this.importPollTimer) {
+                        clearInterval(this.importPollTimer);
+                        this.importPollTimer = null;
+                    }
+                }, 4000);
+            }
+        },
+
+        async dismissImportJob(jobId) {
+            try {
+                const res = await fetch(baseURL + `/api/import-jobs/${encodeURIComponent(jobId)}`, {
+                    method: "DELETE",
+                    credentials: "include",
+                });
+                if (res.ok) {
+                    this.importJobs = this.importJobs.filter((j) => j.id !== jobId);
+                }
+            } catch {
+                // ignore
+            }
+        },
+
         async deleteTab(id, title, artist) {
             if (!confirm(`Are you sure you want to delete ${artist} - ${title}?`)) return;
 
@@ -396,6 +471,31 @@ export default defineComponent({
             >
                 Unfiled <span class="pill-count">{{ folderList.unfiledCount }}</span>
             </button>
+        </div>
+
+        <!-- Active / Recent AI Sheet Music Imports Banner -->
+        <div class="import-jobs-banner" v-if="importJobs.length > 0">
+            <div v-for="job in importJobs.slice(0, 4)" :key="job.id" class="import-job-pill">
+                <span class="import-dot" :class="`dot-${job.status}`" />
+                <span class="import-name">{{ job.tabTitle || job.titleHint || job.originalFilename }}</span>
+                <span class="import-stage">{{ job.error || job.stage }}</span>
+                <router-link
+                    v-if='job.status === "done" && job.tabId'
+                    :to="`/tab/${job.tabId}`"
+                    class="btn btn-sm btn-primary import-open-btn"
+                >
+                    Open
+                </router-link>
+                <button
+                    v-if='job.status !== "processing"'
+                    type="button"
+                    class="import-dismiss-btn"
+                    @click="dismissImportJob(job.id)"
+                    aria-label="Dismiss"
+                >
+                    <font-awesome-icon icon="xmark" />
+                </button>
+            </div>
         </div>
 
         <!-- 2-Column Space-Efficient Layout: Wide Main List + Stacked Recent/Favorites Sidebar -->
@@ -811,6 +911,95 @@ export default defineComponent({
 
     &.compact {
         padding: 16px 12px;
+    }
+}
+
+.import-jobs-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.import-job-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    font-size: 0.82rem;
+}
+
+.import-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+
+    &.dot-queued {
+        background-color: #f59e0b;
+    }
+
+    &.dot-processing {
+        background-color: #3b82f6;
+        animation: import-pulse 1.2s ease-in-out infinite;
+    }
+
+    &.dot-done {
+        background-color: #10b981;
+    }
+
+    &.dot-error {
+        background-color: #ef4444;
+    }
+}
+
+@keyframes import-pulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.35;
+    }
+}
+
+.import-name {
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 240px;
+}
+
+.import-stage {
+    flex: 1;
+    min-width: 0;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.import-open-btn {
+    padding: 2px 10px;
+    font-size: 0.76rem;
+    flex-shrink: 0;
+}
+
+.import-dismiss-btn {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 2px 4px;
+    line-height: 1;
+    flex-shrink: 0;
+
+    &:hover {
+        color: var(--text-primary);
     }
 }
 

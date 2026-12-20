@@ -15,6 +15,7 @@ const isFav = z.boolean();
 
 export const TabInfoSchema = z.object({
     id: z.string().default("-1"),
+    owner: z.string().default("owner"),
     title: title.default("Unknown"),
     artist: artist.default(""),
     folder: folder.default(""),

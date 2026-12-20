@@ -1,6 +1,6 @@
 <script>
 import { defineComponent } from "vue";
-import { authClient, isLoggedIn } from "../auth-client.ts";
+import { getAuthStatus, signOutCurrent } from "../auth-client.ts";
 import Logo from "../components/Logo.vue";
 
 export default defineComponent({
@@ -10,12 +10,15 @@ export default defineComponent({
     data() {
         return {
             isLoggedIn: false,
+            authRole: null,
             ready: false,
             fixedNavbar: false,
         };
     },
     async mounted() {
-        this.isLoggedIn = await isLoggedIn();
+        const status = await getAuthStatus();
+        this.isLoggedIn = status.loggedIn;
+        this.authRole = status.role;
         this.ready = true;
     },
     watch: {
@@ -25,7 +28,7 @@ export default defineComponent({
     },
     methods: {
         async signOut() {
-            await authClient.signOut();
+            await signOutCurrent(this.authRole);
             this.$router.push("/login");
         },
         onSetFixedHeader(val) {
@@ -62,7 +65,11 @@ export default defineComponent({
                     </div>
 
                     <div class="nav-group right" v-show="ready">
-                        <a href="#" class="nav-item nav-action" @click.prevent="signOut()" v-if="isLoggedIn" title="Log out">
+                        <span class="guest-badge" v-if='isLoggedIn && authRole === "guest"' title="Shared preview space">
+                            Guest Space
+                        </span>
+
+                        <a href="#" class="nav-item nav-action" @click.prevent="signOut()" v-else-if="isLoggedIn" title="Log out">
                             <font-awesome-icon :icon='["fas", "arrow-right-from-bracket"]' class="nav-icon" />
                             <span class="nav-label">Log out</span>
                         </a>
@@ -170,6 +177,20 @@ export default defineComponent({
         &:hover {
             color: var(--text-primary);
         }
+    }
+
+    .guest-badge {
+        display: inline-flex;
+        align-items: center;
+        height: 24px;
+        padding: 0 9px;
+        border-radius: 999px;
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        background-color: var(--bg-elevated);
+        border: 1px solid var(--border-subtle);
+        white-space: nowrap;
     }
 }
 

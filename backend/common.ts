@@ -18,6 +18,19 @@ export const supportedFormatCommaString = supportedFormatList.map((ext) => {
     return "." + ext;
 }).join(", ");
 
+export const supportedImportSheetFormatList = [
+    "pdf",
+    "png",
+    "jpg",
+    "jpeg",
+    "webp",
+    "heic",
+];
+
+export const supportedImportSheetFormatCommaString = supportedImportSheetFormatList.map((ext) => {
+    return "." + ext;
+}).join(", ");
+
 export const supportedAudioFormatList = [
     "mp3",
     "ogg",

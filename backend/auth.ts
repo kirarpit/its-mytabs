@@ -1,13 +1,22 @@
 import { betterAuth } from "better-auth";
 import { db, hasUser } from "./db.ts";
 import * as fs from "@std/fs";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { devOriginList } from "./util.ts";
 import { createAuthMiddleware } from "better-auth/api";
 import * as path from "@std/path";
 import { dataDir } from "./util.ts";
 import { Context } from "@hono/hono";
+import type { TabInfo } from "./zod.ts";
+
+export const GUEST_COOKIE_NAME = "mytabs_guest";
+
+export interface Actor {
+    role: "owner" | "guest";
+    id: string;
+    settingsKey: string;
+}
 
 const configJSONPath = path.join(dataDir, "config.json");
 
@@ -75,17 +84,141 @@ export function disableSignUp() {
     auth.options.emailAndPassword.disableSignUp = true;
 }
 
-export async function checkLogin(c: Context) {
-    await getCurrentSession(c);
+function safeEqual(a: string, b: string): boolean {
+    const bufA = Buffer.from(a, "utf8");
+    const bufB = Buffer.from(b, "utf8");
+    if (bufA.length !== bufB.length) {
+        return false;
+    }
+    return timingSafeEqual(bufA, bufB);
 }
 
-export async function isLoggedIn(c: Context) {
-    const session = await auth.api.getSession(c.req.raw);
-    return !!session;
+function getCookieValue(cookieHeader: string | undefined, name: string): string | null {
+    if (!cookieHeader) return null;
+    for (const part of cookieHeader.split(";")) {
+        const idx = part.indexOf("=");
+        if (idx === -1) continue;
+        const key = part.slice(0, idx).trim();
+        if (key === name) {
+            try {
+                return decodeURIComponent(part.slice(idx + 1).trim());
+            } catch {
+                return part.slice(idx + 1).trim();
+            }
+        }
+    }
+    return null;
 }
 
 /**
- * Get current session, throw error if not logged in
+ * Parse MYTABS_GUEST_TOKENS env var (comma-separated "guestId:token" pairs, e.g. "teacher:abc123").
+ */
+function parseGuestTokens(): Array<{ guestId: string; token: string }> {
+    const raw = (Deno.env.get("MYTABS_GUEST_TOKENS") || "").trim();
+    if (!raw) return [];
+    const entries: Array<{ guestId: string; token: string }> = [];
+    for (const item of raw.split(",")) {
+        const trimmed = item.trim();
+        if (!trimmed) continue;
+        const colon = trimmed.indexOf(":");
+        if (colon <= 0 || colon === trimmed.length - 1) continue;
+        const guestId = trimmed.slice(0, colon).trim();
+        const token = trimmed.slice(colon + 1).trim();
+        if (guestId && token && guestId !== "owner") {
+            entries.push({ guestId, token });
+        }
+    }
+    return entries;
+}
+
+export function resolveGuestToken(token: string | null | undefined): string | null {
+    if (!token) return null;
+    for (const entry of parseGuestTokens()) {
+        if (safeEqual(token, entry.token)) {
+            return entry.guestId;
+        }
+    }
+    return null;
+}
+
+export function buildGuestCookie(token: string, isHttps: boolean, maxAgeSeconds = 60 * 60 * 24 * 30): string {
+    const parts = [
+        `${GUEST_COOKIE_NAME}=${encodeURIComponent(token)}`,
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Lax",
+        `Max-Age=${maxAgeSeconds}`,
+    ];
+    if (isHttps) {
+        parts.push("Secure");
+    }
+    return parts.join("; ");
+}
+
+export async function getOptionalActor(c: Context): Promise<Actor | null> {
+    const session = await auth.api.getSession(c.req.raw);
+    if (session) {
+        return {
+            role: "owner",
+            id: "owner",
+            settingsKey: session.user.id,
+        };
+    }
+
+    const guestToken = getCookieValue(c.req.header("cookie"), GUEST_COOKIE_NAME);
+    const guestId = resolveGuestToken(guestToken);
+    if (guestId) {
+        return {
+            role: "guest",
+            id: guestId,
+            settingsKey: `guest:${guestId}`,
+        };
+    }
+
+    return null;
+}
+
+export async function requireActor(c: Context): Promise<Actor> {
+    const actor = await getOptionalActor(c);
+    if (!actor) {
+        throw new Error("Not logged in");
+    }
+    return actor;
+}
+
+export async function requireTabAccess(c: Context, tab: TabInfo, mode: "read" | "write"): Promise<Actor | null> {
+    if (mode === "read" && tab.public) {
+        return await getOptionalActor(c);
+    }
+    const actor = await requireActor(c);
+    const tabOwner = tab.owner || "owner";
+    if (tabOwner !== actor.id) {
+        throw new Error(mode === "read" ? "Tab not found" : "Forbidden");
+    }
+    return actor;
+}
+
+export function verifyWorkerSecret(c: Context): void {
+    const expected = (Deno.env.get("MYTABS_WORKER_SECRET") || "").trim();
+    if (!expected) {
+        throw new Error("Worker secret not configured");
+    }
+    const provided = (c.req.header("x-worker-secret") || "").trim();
+    if (!provided || !safeEqual(provided, expected)) {
+        throw new Error("Unauthorized worker");
+    }
+}
+
+export async function checkLogin(c: Context) {
+    await requireActor(c);
+}
+
+export async function isLoggedIn(c: Context) {
+    return (await getOptionalActor(c)) !== null;
+}
+
+/**
+ * Get current Better-Auth owner session, throw error if not logged in as owner
  * @param c
  */
 export async function getCurrentSession(c: Context) {

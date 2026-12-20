@@ -1,14 +1,32 @@
 import { serve, ServerType } from "@hono/node-server";
 import { Context, Hono } from "@hono/hono";
 import * as fs from "@std/fs";
-import { auth, checkLogin, getCurrentSession, isFinishSetup, isLoggedIn } from "./auth.ts";
+import {
+    auth,
+    buildGuestCookie,
+    getOptionalActor,
+    isFinishSetup,
+    requireActor,
+    requireTabAccess,
+    resolveGuestToken,
+    verifyWorkerSecret,
+} from "./auth.ts";
 import { SignUpSchema, SyncRequestSchema, UpdateTabFavSchema, UpdateTabFolderSchema, UpdateTabInfoSchema, YoutubeAddDataSchema } from "./zod.ts";
 import { db, hasUser, isInitDB, kv, migrate } from "./db.ts";
 import { cors } from "@hono/hono/cors";
 import { serveStatic } from "@hono/hono/deno";
 import { appVersion, checkFilename, dataDir, devOriginList, getFrontendDir, getSourceDir, host, isDemoMode, isDev, port, start, tabDir } from "./util.ts";
 import * as path from "@std/path";
-import { supportedAudioFormatList, supportedFormatList } from "./common.ts";
+import { supportedAudioFormatList, supportedFormatList, supportedImportSheetFormatList } from "./common.ts";
+import {
+    claimNextImportJob,
+    createImportJob,
+    deleteImportJob,
+    getImportJob,
+    getImportJobFilePath,
+    listImportJobs,
+    updateImportJob,
+} from "./import-jobs.ts";
 import {
     addAudio,
     addYoutube,
@@ -126,6 +144,42 @@ export async function main() {
         return auth.handler(c.req.raw);
     });
 
+    // Magic-link guest entry (sets HttpOnly guest cookie and lands directly on /)
+    app.get("/guest/:token", (c) => {
+        const token = c.req.param("token");
+        const guestId = resolveGuestToken(token);
+        if (!guestId) {
+            return c.redirect("/login?error=invalid_link", 302);
+        }
+        const proto = c.req.header("x-forwarded-proto") || (c.req.url.startsWith("https:") ? "https" : "http");
+        const isHttps = proto.split(",")[0].trim().toLowerCase() === "https";
+        c.header("Set-Cookie", buildGuestCookie(token, isHttps));
+        return c.redirect("/", 302);
+    });
+
+    // Current auth actor (owner or guest)
+    app.get("/api/whoami", async (c) => {
+        try {
+            const actor = await getOptionalActor(c);
+            return c.json({
+                ok: true,
+                loggedIn: !!actor,
+                role: actor?.role || null,
+                actorId: actor?.id || null,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Clear guest session cookie
+    app.post("/api/guest/logout", (c) => {
+        const proto = c.req.header("x-forwarded-proto") || (c.req.url.startsWith("https:") ? "https" : "http");
+        const isHttps = proto.split(",")[0].trim().toLowerCase() === "https";
+        c.header("Set-Cookie", buildGuestCookie("", isHttps, 0));
+        return c.json({ ok: true });
+    });
+
     // Is Disable Sign Up
     app.get("/api/is-finish-setup", (c) => {
         return c.json(isFinishSetup());
@@ -157,7 +211,7 @@ export async function main() {
     // New Tab
     app.post("/api/new-tab", async (c) => {
         try {
-            await checkLogin(c);
+            const actor = await requireActor(c);
 
             const form = await c.req.formData();
             const file = form.get("file");
@@ -191,7 +245,7 @@ export async function main() {
             folder = folder.trim();
 
             const arrayBuffer = await file.arrayBuffer();
-            let id = await createTab(new Uint8Array(arrayBuffer), ext, title, artist, fileName, folder);
+            let id = await createTab(new Uint8Array(arrayBuffer), ext, title, artist, fileName, folder, actor.id);
 
             return c.json({
                 ok: true,
@@ -202,10 +256,201 @@ export async function main() {
         }
     });
 
+    // AI Sheet Music Import (PDF / image -> queued transcription job)
+    app.post("/api/import-sheet", async (c) => {
+        try {
+            const actor = await requireActor(c);
+
+            const form = await c.req.formData();
+            const file = form.get("file");
+
+            if (!(file instanceof File)) {
+                throw new Error("No file uploaded");
+            }
+
+            const fileName = file.name;
+            const ext = fileName.split(".").pop()?.toLowerCase();
+            if (!ext || !supportedImportSheetFormatList.includes(ext)) {
+                throw new Error("Unsupported sheet format: " + (ext || "unknown"));
+            }
+
+            const title = typeof form.get("title") === "string" ? (form.get("title") as string) : "";
+            const artist = typeof form.get("artist") === "string" ? (form.get("artist") as string) : "";
+            const folder = typeof form.get("folder") === "string" ? (form.get("folder") as string) : "";
+            const notes = typeof form.get("notes") === "string" ? (form.get("notes") as string) : "";
+
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const job = await createImportJob({
+                owner: actor.id,
+                fileBytes: bytes,
+                originalFilename: fileName,
+                ext,
+                titleHint: title,
+                artistHint: artist,
+                folder,
+                notes,
+            });
+
+            return c.json({
+                ok: true,
+                job,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // List current actor's AI sheet import jobs
+    app.get("/api/import-jobs", async (c) => {
+        try {
+            const actor = await requireActor(c);
+            const jobs = await listImportJobs(actor.id);
+            return c.json({
+                ok: true,
+                jobs,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Get a single AI sheet import job
+    app.get("/api/import-jobs/:jobId", async (c) => {
+        try {
+            const actor = await requireActor(c);
+            const jobId = c.req.param("jobId");
+            const job = await getImportJob(jobId);
+            if (!job || job.owner !== actor.id) {
+                throw new Error("Import job not found");
+            }
+            return c.json({
+                ok: true,
+                job,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Dismiss a finished/failed AI sheet import job
+    app.delete("/api/import-jobs/:jobId", async (c) => {
+        try {
+            const actor = await requireActor(c);
+            const jobId = c.req.param("jobId");
+            await deleteImportJob(jobId, actor.id);
+            return c.json({ ok: true });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Internal worker endpoints (guarded by X-Worker-Secret)
+    app.post("/api/internal/import-jobs/claim", async (c) => {
+        try {
+            verifyWorkerSecret(c);
+            const job = await claimNextImportJob();
+            return c.json({
+                ok: true,
+                job,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    app.get("/api/internal/import-jobs/:jobId/file", async (c) => {
+        try {
+            verifyWorkerSecret(c);
+            const jobId = c.req.param("jobId");
+            const job = await getImportJob(jobId);
+            if (!job) {
+                throw new Error("Import job not found");
+            }
+            const filePath = await getImportJobFilePath(job);
+            if (!await fs.exists(filePath)) {
+                throw new Error("Import job file not found");
+            }
+            const file = await Deno.open(filePath, { read: true });
+            return c.body(file.readable, 200, {
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition": `attachment; filename="${encodeURIComponent(job.originalFilename)}"`,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    app.post("/api/internal/import-jobs/:jobId/status", async (c) => {
+        try {
+            verifyWorkerSecret(c);
+            const jobId = c.req.param("jobId");
+            const body = await c.req.json();
+            const job = await updateImportJob(jobId, {
+                status: body.status,
+                stage: body.stage,
+                error: body.error,
+            });
+            return c.json({ ok: true, job });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    app.post("/api/internal/import-jobs/:jobId/complete", async (c) => {
+        try {
+            verifyWorkerSecret(c);
+            const jobId = c.req.param("jobId");
+            const existing = await getImportJob(jobId);
+            if (!existing) {
+                throw new Error("Import job not found");
+            }
+
+            const form = await c.req.formData();
+            const file = form.get("file");
+            if (!(file instanceof File)) {
+                throw new Error("No transcribed file uploaded");
+            }
+
+            const fileName = file.name || "transcribed.tex";
+            const ext = fileName.split(".").pop()?.toLowerCase() || "tex";
+            if (!supportedFormatList.includes(ext)) {
+                throw new Error("Unsupported output format: " + ext);
+            }
+
+            const title = (typeof form.get("title") === "string" ? (form.get("title") as string).trim() : "") ||
+                existing.titleHint ||
+                existing.originalFilename.replace(/\.[^.]+$/, "");
+            const artist = (typeof form.get("artist") === "string" ? (form.get("artist") as string).trim() : "") ||
+                existing.artistHint || "";
+            const folder = (typeof form.get("folder") === "string" ? (form.get("folder") as string).trim() : "") ||
+                existing.folder || "";
+
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const tabId = await createTab(bytes, ext, title, artist, fileName, folder, existing.owner);
+
+            const job = await updateImportJob(jobId, {
+                status: "done",
+                stage: "Ready to play!",
+                tabId,
+                tabTitle: title,
+                tabArtist: artist,
+                error: undefined,
+            });
+
+            return c.json({
+                ok: true,
+                tabId,
+                job,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
     // Create Empty Tab
     app.post("/api/new-tab/template/:type", async (c) => {
         try {
-            await checkLogin(c);
+            const actor = await requireActor(c);
 
             const templateTypeList: Record<string, string> = {
                 bass: "./extra/empty-bass.gp",
@@ -228,7 +473,7 @@ export async function main() {
             const title = "Empty Tab";
             const artist = "";
 
-            const id = await createTab(bytes, ext, title, artist, path.basename(templatePath));
+            const id = await createTab(bytes, ext, title, artist, path.basename(templatePath), "", actor.id);
 
             // Append the id to the title
             await updateConfigJSON(id, async (config) => {
@@ -247,9 +492,9 @@ export async function main() {
     // Get Tab List
     app.get("/api/tabs", async (c) => {
         try {
-            await checkLogin(c);
+            const actor = await requireActor(c);
 
-            const tabList = await getAllTabs();
+            const tabList = await getAllTabs(actor.id);
 
             return c.json({
                 ok: true,
@@ -270,13 +515,11 @@ export async function main() {
                 throw new Error("Config.json not found");
             }
 
-            if (!config.tab.public) {
-                await checkLogin(c);
-            }
+            const actor = await requireTabAccess(c, config.tab, "read");
 
             config = await fixMissingTab(config);
 
-            const filePath = (await isLoggedIn(c)) ? getTabFullFilePath(config.tab) : "";
+            const filePath = actor?.role === "owner" ? getTabFullFilePath(config.tab) : "";
 
             // Record the last time this tab was opened so the home page can show
             // a "recent tabs" list.
@@ -298,13 +541,13 @@ export async function main() {
     // Edit Tab
     app.post("/api/tab/:id", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
 
             const body = await c.req.json();
             const data = UpdateTabInfoSchema.parse(body);
 
             const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             await updateTab(tab, data);
             return c.json({
                 ok: true,
@@ -317,13 +560,13 @@ export async function main() {
     // Update Tab Favorite Status
     app.post("/api/tab/:id/fav", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
 
             const body = await c.req.json();
             const data = UpdateTabFavSchema.parse(body);
 
             const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             await updateTabFav(tab, data);
             return c.json({
                 ok: true,
@@ -336,13 +579,13 @@ export async function main() {
     // Update Tab Folder
     app.post("/api/tab/:id/folder", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
 
             const body = await c.req.json();
             const data = UpdateTabFolderSchema.parse(body);
 
             const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             await updateTabFolder(tab, data);
             return c.json({
                 ok: true,
@@ -355,10 +598,10 @@ export async function main() {
     // Replace Tab File
     app.post("/api/tab/:id/replace", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
 
             const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
 
             const form = await c.req.formData();
             const file = form.get("file");
@@ -392,8 +635,9 @@ export async function main() {
     // Delete Tab
     app.delete("/api/tab/:id", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
+            const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
 
             await deleteTab(id);
 
@@ -408,10 +652,10 @@ export async function main() {
     // Add Audio
     app.post("/api/tab/:id/audio", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
 
             const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
 
             const form = await c.req.formData();
             const file = form.get("file");
@@ -444,13 +688,13 @@ export async function main() {
     // Save Audio (Metadata only)
     app.post("/api/tab/:id/audio/:filename", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
 
             const body = await c.req.json();
             const data = SyncRequestSchema.parse(body);
 
             const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             const filename = c.req.param("filename");
 
             await updateAudio(tab, filename, data);
@@ -466,9 +710,9 @@ export async function main() {
     // Remove Audio
     app.delete("/api/tab/:id/audio/:filename", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
             const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             const filename = c.req.param("filename");
             await removeAudio(tab, filename);
 
@@ -483,12 +727,12 @@ export async function main() {
     // Separate Audio into Stems (bass / drums / guitar)
     app.post("/api/tab/:id/audio/:filename/separate", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
             const filename = c.req.param("filename");
             checkFilename(filename);
 
             const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             const sourcePath = path.join(tabDir, id, filename);
 
             if (!await fs.exists(sourcePath)) {
@@ -514,12 +758,12 @@ export async function main() {
     // Mute a stem in an audio file (produce a mix with bass / guitar removed)
     app.post("/api/tab/:id/audio/:filename/mute", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
             const filename = c.req.param("filename");
             checkFilename(filename);
 
             const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             const sourcePath = path.join(tabDir, id, filename);
 
             if (!await fs.exists(sourcePath)) {
@@ -554,7 +798,7 @@ export async function main() {
     // Separate Audio Status (used by the UI to poll progress)
     app.get("/api/separate/status", async (c) => {
         try {
-            await checkLogin(c);
+            await requireActor(c);
             const job = getSeparateJob();
             return c.json({
                 ok: true,
@@ -573,9 +817,7 @@ export async function main() {
         try {
             const id = c.req.param("id");
             const tab = await getTab(id);
-            if (!tab.public) {
-                await checkLogin(c);
-            }
+            await requireTabAccess(c, tab, "read");
 
             const filename = c.req.param("filename");
             checkFilename(filename);
@@ -658,13 +900,13 @@ export async function main() {
     // Add Youtube (/api/tab/${tabID}/youtube)
     app.post("/api/tab/:id/youtube", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
 
             const body = await c.req.json();
             const data = YoutubeAddDataSchema.parse(body);
 
-            await checkTabExists(id);
+            const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             await addYoutube(id, data.videoID);
 
             return c.json({
@@ -678,14 +920,14 @@ export async function main() {
     // Save Youtube config (POST /api/tab/${tabID}/youtube/${videoID})
     app.post("/api/tab/:id/youtube/:videoID", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
             const videoID = c.req.param("videoID");
 
             const body = await c.req.json();
             const data = SyncRequestSchema.parse(body);
 
-            await checkTabExists(id);
+            const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             await updateYoutube(id, videoID, data);
 
             return c.json({
@@ -699,11 +941,11 @@ export async function main() {
     // Remove Youtube (DELETE /api/tab/${tabID}/youtube/${videoID})
     app.delete("/api/tab/:id/youtube/:videoID", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
             const videoID = c.req.param("videoID");
 
-            await checkTabExists(id);
+            const tab = await getTab(id);
+            await requireTabAccess(c, tab, "write");
             await removeYoutube(id, videoID);
 
             return c.json({
@@ -721,6 +963,7 @@ export async function main() {
 
             // Unfortunately AlphaTab does not support cookie auth, we need a short lived temp token to auth via query param
             const tempToken = c.req.query("tempToken");
+            const tab = await getTab(id);
 
             // Check kv for temp token
             if (tempToken) {
@@ -736,10 +979,9 @@ export async function main() {
                 // Delete the token after use
                 await kv.delete(["temp_token", tempToken]);
             } else {
-                await checkLogin(c);
+                await requireTabAccess(c, tab, "read");
             }
 
-            const tab = await getTab(id);
             const filePath = getTabFilePath(tab);
 
             // Check if file exists
@@ -770,10 +1012,7 @@ export async function main() {
             const id = c.req.param("id");
 
             const tab = await getTab(id);
-
-            if (!tab.public) {
-                await checkLogin(c);
-            }
+            await requireTabAccess(c, tab, "read");
 
             const token = crypto.randomUUID();
 
@@ -791,8 +1030,8 @@ export async function main() {
 
     app.get("/api/settings", async (c) => {
         try {
-            const session = await getCurrentSession(c);
-            const entry = await kv.get(["user_setting", session.user.id]);
+            const actor = await requireActor(c);
+            const entry = await kv.get(["user_setting", actor.settingsKey]);
             const setting = entry.value;
             if (!setting) {
                 throw new Error("Settings not found on server");
@@ -808,9 +1047,9 @@ export async function main() {
 
     app.post("/api/settings", async (c) => {
         try {
-            const session = await getCurrentSession(c);
+            const actor = await requireActor(c);
             const body = await c.req.json();
-            await kv.set(["user_setting", session.user.id], body);
+            await kv.set(["user_setting", actor.settingsKey], body);
             return c.json({ ok: true });
         } catch (e) {
             return generalError(c, e);
@@ -820,9 +1059,12 @@ export async function main() {
     // Open folder and Open external (Windows only)
     app.post("/api/tab/:id/open-folder", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
             const tab = await getTab(id);
+            const actor = await requireTabAccess(c, tab, "write");
+            if (actor?.role !== "owner") {
+                throw new Error("Forbidden");
+            }
 
             if (!Deno.build.standalone || Deno.build.os !== "windows") {
                 throw new Error("Open folder is only supported on Windows");
@@ -842,9 +1084,12 @@ export async function main() {
 
     app.post("/api/tab/:id/open-external", async (c) => {
         try {
-            await checkLogin(c);
             const id = c.req.param("id");
             const tab = await getTab(id);
+            const actor = await requireTabAccess(c, tab, "write");
+            if (actor?.role !== "owner") {
+                throw new Error("Forbidden");
+            }
 
             if (!Deno.build.standalone || Deno.build.os !== "windows") {
                 throw new Error("Open external is only supported on Windows");
