@@ -162,6 +162,8 @@ export default defineComponent({
                 }
             },
             setting: {},
+            globalSetting: {},
+            hasTabOverrides: false,
             simpleSyncSecond: -1,
             toolbarAutoHide: false,
             isInitializingAudio: false, // Flag to prevent sync point clearing during audio init
@@ -541,10 +543,13 @@ export default defineComponent({
     // Mounted
     async mounted() {
         this.isLoggedIn = await isLoggedIn();
-        this.setting = getSetting();
+        this.tabID = this.$route.params.id;
+        this.globalSetting = getSetting();
+        const tabOverrides = this.loadTabOverrides();
+        this.hasTabOverrides = Object.keys(tabOverrides).length > 0;
+        this.setting = SettingSchema.parse({ ...this.globalSetting, ...tabOverrides });
         this.toolbarHidden = this.setting.toolbarAutoHide;
         this.loadSavedVolume();
-        this.tabID = this.$route.params.id;
         const urlParams = new URLSearchParams(window.location.search);
 
         try {
@@ -2299,13 +2304,100 @@ export default defineComponent({
             this.applyMasterVolume();
         },
 
+        getTabSettingStorageKey() {
+            return `tabSetting:${this.tabID}`;
+        },
+
+        loadTabOverrides() {
+            if (!this.tabID) return {};
+            try {
+                const raw = localStorage.getItem(this.getTabSettingStorageKey());
+                if (!raw) return {};
+                const parsed = JSON.parse(raw);
+                return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+            } catch {
+                return {};
+            }
+        },
+
         saveSetting() {
+            if (!this.tabID) return;
+            try {
+                const parsed = SettingSchema.parse(this.setting);
+                const base = SettingSchema.parse(this.globalSetting || getSetting());
+                const overrides = {};
+                for (const key of Object.keys(parsed)) {
+                    if (parsed[key] !== base[key]) {
+                        overrides[key] = parsed[key];
+                    }
+                }
+                const keys = Object.keys(overrides);
+                this.hasTabOverrides = keys.length > 0;
+                if (this.hasTabOverrides) {
+                    localStorage.setItem(this.getTabSettingStorageKey(), JSON.stringify(overrides));
+                } else {
+                    localStorage.removeItem(this.getTabSettingStorageKey());
+                }
+            } catch (e) {
+                console.error("Failed to save per-tab setting:", e);
+            }
+        },
+
+        saveAsGlobalDefault() {
             try {
                 const parsed = SettingSchema.parse(this.setting);
                 localStorage.setItem("userSetting", JSON.stringify(parsed));
+                this.globalSetting = { ...parsed };
+                if (this.tabID) {
+                    localStorage.removeItem(this.getTabSettingStorageKey());
+                }
+                this.hasTabOverrides = false;
+                notify({
+                    text: "Saved as default for all scores",
+                    type: "success",
+                });
             } catch (e) {
-                console.error("Failed to save userSetting:", e);
+                console.error("Failed to save global default:", e);
             }
+        },
+
+        resetTabOverrides() {
+            if (this.tabID) {
+                localStorage.removeItem(this.getTabSettingStorageKey());
+            }
+            this.globalSetting = getSetting();
+            this.setting = { ...this.globalSetting };
+            this.hasTabOverrides = false;
+
+            const isHorizontal = this.setting.scoreStyle === "horizontal-tab";
+            this.$emit("setFixedHeader", isHorizontal);
+            this.scrollMode = isHorizontal ? ScrollMode.Smooth : this.setting.scrollMode;
+
+            if (this.api) {
+                this.api.settings.display.layoutMode = isHorizontal ? LayoutMode.Horizontal : LayoutMode.Page;
+                this.api.settings.display.staveProfile = this.isDrum() ? StaveProfile.ScoreTab : this.getStaveProfile();
+                this.api.settings.display.scale = this.setting.scale;
+                this.api.settings.display.barsPerRow = this.setting.barsPerRow;
+                this.api.settings.display.stretchForce = this.setting.stretchForce;
+                this.api.settings.player.scrollMode = this.scrollMode;
+                this.api.settings.player.enableAnimatedBeatCursor = this.animatedCursor;
+                this.applyFingeringSettings();
+                this.applyDisplayResourcesLive();
+                if (this.api.score && !this.isDrum()) {
+                    this.overrideHiddenStaves(this.api.score);
+                    this.applyColors(this.api.score);
+                }
+                this.$nextTick(() => {
+                    this.syncContainerWidthForLayout();
+                    this.api.updateSettings();
+                    this.api.render();
+                });
+            }
+
+            notify({
+                text: "Reset to default display settings",
+                type: "info",
+            });
         },
 
         getDisplayResourcesJson() {
@@ -4424,7 +4516,7 @@ export default defineComponent({
                             :class="{ active: setting.showLeftHandFingering !== false }"
                             @click="toggleLeftHandFingering"
                         >
-                            <span class="toggle-knob" />
+                            <span class="toggle-thumb"></span>
                         </button>
                     </div>
 
@@ -4438,7 +4530,7 @@ export default defineComponent({
                             :class="{ active: setting.showRightHandFingering !== false }"
                             @click="toggleRightHandFingering"
                         >
-                            <span class="toggle-knob" />
+                            <span class="toggle-thumb"></span>
                         </button>
                     </div>
 
@@ -4528,6 +4620,31 @@ export default defineComponent({
                         <div class="d-flex justify-content-between sync-hints">
                             <span>−150ms (cursor right)</span>
                             <span>+250ms (cursor left)</span>
+                        </div>
+                    </div>
+
+                    <div class="display-section display-scope-footer">
+                        <span class="scope-hint">
+                            {{ hasTabOverrides ? "Custom for this score" : "Applies to this score" }}
+                        </span>
+                        <div class="scope-actions">
+                            <button
+                                v-if="hasTabOverrides"
+                                type="button"
+                                class="reset-offset-btn"
+                                @click.stop="resetTabOverrides"
+                                title="Reset this score to your global defaults"
+                            >
+                                Reset
+                            </button>
+                            <button
+                                type="button"
+                                class="reset-offset-btn"
+                                @click.stop="saveAsGlobalDefault"
+                                title="Save current display settings as default for all scores"
+                            >
+                                Set as default
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -5280,6 +5397,25 @@ $youtube-height: 200px;
             color: var(--text-primary);
         }
     }
+
+    .display-scope-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background-color: var(--bg-elevated);
+
+        .scope-hint {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+        }
+
+        .scope-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+    }
 }
 
 .list .item {
@@ -5493,6 +5629,25 @@ $youtube-height: 200px;
             color: var(--text-primary);
         }
     }
+
+    .display-scope-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background-color: var(--bg-elevated);
+
+        .scope-hint {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+        }
+
+        .scope-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+    }
 }
 
 // ============================================================
@@ -5619,6 +5774,25 @@ $youtube-height: 200px;
 
         &:hover {
             color: var(--text-primary);
+        }
+    }
+
+    .display-scope-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background-color: var(--bg-elevated);
+
+        .scope-hint {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+        }
+
+        .scope-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
         }
     }
 
