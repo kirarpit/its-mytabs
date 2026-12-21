@@ -4,6 +4,7 @@ import * as fs from "@std/fs";
 import {
     auth,
     buildGuestCookie,
+    getGuestSlugEntries,
     getOptionalActor,
     isFinishSetup,
     requireActor,
@@ -139,10 +140,28 @@ export async function main() {
         );
     }
 
+    // Prevent search engines from indexing personal/guest spaces
+    app.use("*", async (c, next) => {
+        await next();
+        c.header("X-Robots-Tag", "noindex, nofollow");
+    });
+
+    app.get("/robots.txt", (c) => {
+        return c.text("User-agent: *\nDisallow: /\n");
+    });
+
     // Better-Auth routes
     app.all("/api/auth/*", (c) => {
         return auth.handler(c.req.raw);
     });
+
+    // Helper to issue guest session cookie and redirect to /
+    const issueGuestRedirect = (c: Context, token: string) => {
+        const proto = c.req.header("x-forwarded-proto") || (c.req.url.startsWith("https:") ? "https" : "http");
+        const isHttps = proto.split(",")[0].trim().toLowerCase() === "https";
+        c.header("Set-Cookie", buildGuestCookie(token, isHttps));
+        return c.redirect("/", 302);
+    };
 
     // Magic-link guest entry (sets HttpOnly guest cookie and lands directly on /)
     app.get("/guest/:token", (c) => {
@@ -151,11 +170,14 @@ export async function main() {
         if (!guestId) {
             return c.redirect("/login?error=invalid_link", 302);
         }
-        const proto = c.req.header("x-forwarded-proto") || (c.req.url.startsWith("https:") ? "https" : "http");
-        const isHttps = proto.split(",")[0].trim().toLowerCase() === "https";
-        c.header("Set-Cookie", buildGuestCookie(token, isHttps));
-        return c.redirect("/", 302);
+        return issueGuestRedirect(c, token);
     });
+
+    // Short human-typable guest slugs (configured via MYTABS_GUEST_SLUGS, e.g. "try:teacher")
+    for (const entry of getGuestSlugEntries()) {
+        app.get(`/${entry.slug}`, (c) => issueGuestRedirect(c, entry.token));
+        app.get(`/${entry.slug}/`, (c) => issueGuestRedirect(c, entry.token));
+    }
 
     // Current auth actor (owner or guest)
     app.get("/api/whoami", async (c) => {
@@ -260,6 +282,18 @@ export async function main() {
     app.post("/api/import-sheet", async (c) => {
         try {
             const actor = await requireActor(c);
+
+            // Safety rate limit for guest spaces (max 8 AI sheet transcriptions per rolling hour)
+            if (actor.role === "guest") {
+                const recentJobs = await listImportJobs(actor.id);
+                const oneHourAgo = Date.now() - 60 * 60 * 1000;
+                const countLastHour = recentJobs.filter(
+                    (j) => new Date(j.createdAt).getTime() >= oneHourAgo,
+                ).length;
+                if (countLastHour >= 8) {
+                    throw new Error("Hourly sheet upload limit reached (8/hour). Please try again shortly.");
+                }
+            }
 
             const form = await c.req.formData();
             const file = form.get("file");

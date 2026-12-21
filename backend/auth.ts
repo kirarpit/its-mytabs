@@ -141,6 +141,34 @@ export function resolveGuestToken(token: string | null | undefined): string | nu
     return null;
 }
 
+/**
+ * Parse MYTABS_GUEST_SLUGS env var (comma-separated "slug:guestId" pairs, e.g. "try:teacher")
+ * and resolve each slug to the corresponding guest token from MYTABS_GUEST_TOKENS.
+ */
+export function getGuestSlugEntries(): Array<{ slug: string; guestId: string; token: string }> {
+    const raw = (Deno.env.get("MYTABS_GUEST_SLUGS") || "").trim();
+    if (!raw) return [];
+    const tokensByGuest = new Map<string, string>();
+    for (const entry of parseGuestTokens()) {
+        tokensByGuest.set(entry.guestId, entry.token);
+    }
+    const reserved = new Set(["api", "guest", "login", "register", "new-tab", "settings", "tab", "assets", "font", "robots.txt"]);
+    const result: Array<{ slug: string; guestId: string; token: string }> = [];
+    for (const item of raw.split(",")) {
+        const trimmed = item.trim();
+        if (!trimmed) continue;
+        const colon = trimmed.indexOf(":");
+        if (colon <= 0 || colon === trimmed.length - 1) continue;
+        const slug = trimmed.slice(0, colon).trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+        const guestId = trimmed.slice(colon + 1).trim();
+        const token = tokensByGuest.get(guestId);
+        if (slug && !slug.includes("/") && !reserved.has(slug) && token) {
+            result.push({ slug, guestId, token });
+        }
+    }
+    return result;
+}
+
 export function buildGuestCookie(token: string, isHttps: boolean, maxAgeSeconds = 60 * 60 * 24 * 30): string {
     const parts = [
         `${GUEST_COOKIE_NAME}=${encodeURIComponent(token)}`,
