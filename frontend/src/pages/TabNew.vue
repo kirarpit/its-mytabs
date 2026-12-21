@@ -24,6 +24,7 @@ export default defineComponent({
     data() {
         return {
             files: [],
+            dropzoneKey: 0,
             folder: "",
             notes: "",
             showOptions: false,
@@ -281,6 +282,7 @@ export default defineComponent({
 
             if (queuedSheetCount > 0) {
                 this.files = [];
+                this.dropzoneKey++;
                 this.notes = "";
                 this.nowMs = Date.now();
                 await this.fetchImportJobs(false);
@@ -424,6 +426,7 @@ export default defineComponent({
 
         <section class="surface-card upload-card">
             <Vue3Dropzone
+                :key="dropzoneKey"
                 v-model="files"
                 :maxFileSize="500"
                 :multiple="true"
