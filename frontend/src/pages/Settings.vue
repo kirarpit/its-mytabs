@@ -16,7 +16,7 @@ export default defineComponent({
                 scoreColor: "dark",
                 noteColor: "rocksmith",
                 cursor: "instant",
-                scoreStyle: "tab",
+                scoreStyle: "score",
                 groupByArtist: false,
                 showKeySignature: false,
                 showSyncOffset: true,
