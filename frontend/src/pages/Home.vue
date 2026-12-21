@@ -41,6 +41,8 @@ export default defineComponent({
             recentLimit: 20,
             importJobs: [],
             importPollTimer: null,
+            importClockTimer: null,
+            importNowMs: Date.now(),
         };
     },
 
@@ -79,6 +81,10 @@ export default defineComponent({
         if (this.importPollTimer) {
             clearInterval(this.importPollTimer);
             this.importPollTimer = null;
+        }
+        if (this.importClockTimer) {
+            clearInterval(this.importClockTimer);
+            this.importClockTimer = null;
         }
     },
 
@@ -343,19 +349,36 @@ export default defineComponent({
             }
         },
 
+        formatJobElapsed(job) {
+            if (!job.createdAt) return "";
+            const sec = Math.max(0, Math.floor((this.importNowMs - new Date(job.createdAt).getTime()) / 1000));
+            return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+        },
+
         ensureImportPolling() {
             const hasActive = this.importJobs.some((j) => j.status === "queued" || j.status === "processing");
-            if (hasActive && !this.importPollTimer) {
-                this.importPollTimer = setInterval(async () => {
-                    await this.fetchImportJobs();
-                    const stillActive = this.importJobs.some(
-                        (j) => j.status === "queued" || j.status === "processing",
-                    );
-                    if (!stillActive && this.importPollTimer) {
-                        clearInterval(this.importPollTimer);
-                        this.importPollTimer = null;
-                    }
-                }, 4000);
+            if (hasActive) {
+                if (!this.importPollTimer) {
+                    this.importPollTimer = setInterval(async () => {
+                        await this.fetchImportJobs();
+                        const stillActive = this.importJobs.some(
+                            (j) => j.status === "queued" || j.status === "processing",
+                        );
+                        if (!stillActive) {
+                            clearInterval(this.importPollTimer);
+                            this.importPollTimer = null;
+                            if (this.importClockTimer) {
+                                clearInterval(this.importClockTimer);
+                                this.importClockTimer = null;
+                            }
+                        }
+                    }, 2000);
+                }
+                if (!this.importClockTimer) {
+                    this.importClockTimer = setInterval(() => {
+                        this.importNowMs = Date.now();
+                    }, 1000);
+                }
             }
         },
 
@@ -479,6 +502,9 @@ export default defineComponent({
                 <span class="import-dot" :class="`dot-${job.status}`" />
                 <span class="import-name">{{ job.tabTitle || job.titleHint || job.originalFilename }}</span>
                 <span class="import-stage">{{ job.error || job.stage }}</span>
+                <span class="import-pct" v-if='job.status === "processing"'>
+                    {{ typeof job.progress === "number" ? job.progress + "%" : "" }} &middot; {{ formatJobElapsed(job) }}
+                </span>
                 <router-link
                     v-if='job.status === "done" && job.tabId'
                     :to="`/tab/${job.tabId}`"

@@ -422,6 +422,8 @@ export async function main() {
             const job = await updateImportJob(jobId, {
                 status: body.status,
                 stage: body.stage,
+                progress: typeof body.progress === "number" ? body.progress : undefined,
+                step: typeof body.step === "number" ? body.step : undefined,
                 error: body.error,
             });
             return c.json({ ok: true, job });
@@ -465,6 +467,8 @@ export async function main() {
             const job = await updateImportJob(jobId, {
                 status: "done",
                 stage: "Ready to play!",
+                progress: 100,
+                step: 4,
                 tabId,
                 tabTitle: title,
                 tabArtist: artist,

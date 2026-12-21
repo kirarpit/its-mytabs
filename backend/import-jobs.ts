@@ -10,6 +10,8 @@ export interface ImportJob {
     owner: string;
     status: ImportJobStatus;
     stage: string;
+    progress: number;
+    step: number;
     originalFilename: string;
     storedFilename: string;
     ext: string;
@@ -100,7 +102,9 @@ export async function createImportJob(params: {
         id,
         owner: params.owner,
         status: "queued",
-        stage: "Queued for AI transcription...",
+        stage: "Queued for conversion...",
+        progress: 5,
+        step: 0,
         originalFilename: params.originalFilename,
         storedFilename,
         ext,
@@ -157,7 +161,9 @@ export function claimNextImportJob(): Promise<ImportJob | null> {
         for (const job of all) {
             if (job.status === "queued") {
                 job.status = "processing";
-                job.stage = "Starting AI sheet transcription...";
+                job.stage = "Preparing score pages...";
+                job.progress = 10;
+                job.step = 1;
                 job.attempts = (job.attempts || 0) + 1;
                 job.updatedAt = new Date().toISOString();
                 job.error = undefined;
@@ -195,7 +201,7 @@ export function claimNextImportJob(): Promise<ImportJob | null> {
 
 export async function updateImportJob(
     jobId: string,
-    patch: Partial<Pick<ImportJob, "status" | "stage" | "error" | "tabId" | "tabTitle" | "tabArtist">>,
+    patch: Partial<Pick<ImportJob, "status" | "stage" | "progress" | "step" | "error" | "tabId" | "tabTitle" | "tabArtist">>,
 ): Promise<ImportJob> {
     const job = await getImportJob(jobId);
     if (!job) {
@@ -204,6 +210,8 @@ export async function updateImportJob(
 
     if (patch.status !== undefined) job.status = patch.status;
     if (patch.stage !== undefined) job.stage = patch.stage;
+    if (patch.progress !== undefined) job.progress = Math.max(0, Math.min(100, Math.round(patch.progress)));
+    if (patch.step !== undefined) job.step = patch.step;
     if (patch.error !== undefined) job.error = patch.error;
     if (patch.tabId !== undefined) job.tabId = patch.tabId;
     if (patch.tabTitle !== undefined) job.tabTitle = patch.tabTitle;

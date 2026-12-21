@@ -12,6 +12,13 @@ import {
 
 const alphaTab = await import("@coderline/alphatab");
 
+const PIPELINE_STEPS = [
+    { idx: 1, label: "Prepare" },
+    { idx: 2, label: "Read Notes" },
+    { idx: 3, label: "Verify" },
+    { idx: 4, label: "Ready" },
+];
+
 export default defineComponent({
     components: { Vue3Dropzone },
     data() {
@@ -20,11 +27,16 @@ export default defineComponent({
             folder: "",
             notes: "",
             showOptions: false,
+            autoOpenWhenReady: true,
             existingFolders: [],
             authRole: null,
             isUploading: false,
             importJobs: [],
+            trackedJobIds: new Set(),
             pollTimer: null,
+            clockTimer: null,
+            nowMs: Date.now(),
+            pipelineSteps: PIPELINE_STEPS,
         };
     },
     computed: {
@@ -60,38 +72,108 @@ export default defineComponent({
             // ignore
         }
 
-        await this.fetchImportJobs();
-        this.ensurePolling();
+        await this.fetchImportJobs(false);
+        this.ensureTimers();
     },
     beforeUnmount() {
         if (this.pollTimer) {
             clearInterval(this.pollTimer);
             this.pollTimer = null;
         }
+        if (this.clockTimer) {
+            clearInterval(this.clockTimer);
+            this.clockTimer = null;
+        }
     },
     methods: {
-        async fetchImportJobs() {
+        jobProgress(job) {
+            if (job.status === "done") return 100;
+            if (job.status === "error") return 100;
+            if (typeof job.progress === "number" && job.progress > 0) {
+                return Math.min(96, job.progress);
+            }
+            if (job.status === "queued") return 8;
+            // Smooth fallback estimate based on elapsed seconds
+            const sec = Math.max(0, (this.nowMs - new Date(job.createdAt).getTime()) / 1000);
+            return Math.min(90, Math.round(15 + (sec / 90) * 70));
+        },
+
+        jobStep(job) {
+            if (job.status === "done") return 4;
+            if (typeof job.step === "number" && job.step > 0) return job.step;
+            return job.status === "processing" ? 2 : 1;
+        },
+
+        formatElapsed(job) {
+            if (!job.createdAt) return "";
+            const end = (job.status === "done" || job.status === "error") && job.updatedAt
+                ? new Date(job.updatedAt).getTime()
+                : this.nowMs;
+            const sec = Math.max(0, Math.floor((end - new Date(job.createdAt).getTime()) / 1000));
+            const m = Math.floor(sec / 60);
+            const s = sec % 60;
+            return `${m}:${String(s).padStart(2, "0")}`;
+        },
+
+        async fetchImportJobs(allowAutoOpen = true) {
             try {
                 const res = await fetch(baseURL + "/api/import-jobs", { credentials: "include" });
                 if (!res.ok) return;
                 const data = await res.json();
-                if (data.ok && Array.isArray(data.jobs)) {
-                    this.importJobs = data.jobs;
+                if (!data.ok || !Array.isArray(data.jobs)) return;
+
+                const prevById = new Map(this.importJobs.map((j) => [j.id, j]));
+                this.importJobs = data.jobs;
+
+                if (allowAutoOpen && this.autoOpenWhenReady) {
+                    for (const job of this.importJobs) {
+                        const prev = prevById.get(job.id);
+                        const wasActive = prev && (prev.status === "queued" || prev.status === "processing");
+                        const tracked = this.trackedJobIds.has(job.id);
+                        if (job.status === "done" && job.tabId && (wasActive || tracked)) {
+                            this.trackedJobIds.delete(job.id);
+                            notify({
+                                text: `"${job.tabTitle || job.originalFilename}" is ready!`,
+                                type: "success",
+                            });
+                            this.$router.push(`/tab/${job.tabId}`);
+                            return;
+                        }
+                    }
                 }
             } catch {
                 // ignore transient polling errors
             }
         },
 
-        ensurePolling() {
-            if (this.hasActiveJobs && !this.pollTimer) {
-                this.pollTimer = setInterval(async () => {
-                    await this.fetchImportJobs();
-                    if (!this.hasActiveJobs && this.pollTimer) {
-                        clearInterval(this.pollTimer);
-                        this.pollTimer = null;
-                    }
-                }, 3000);
+        ensureTimers() {
+            if (this.hasActiveJobs) {
+                if (!this.pollTimer) {
+                    this.pollTimer = setInterval(async () => {
+                        await this.fetchImportJobs(true);
+                        if (!this.hasActiveJobs) {
+                            this.stopTimers();
+                        }
+                    }, 2000);
+                }
+                if (!this.clockTimer) {
+                    this.clockTimer = setInterval(() => {
+                        this.nowMs = Date.now();
+                    }, 1000);
+                }
+            } else {
+                this.stopTimers();
+            }
+        },
+
+        stopTimers() {
+            if (this.pollTimer) {
+                clearInterval(this.pollTimer);
+                this.pollTimer = null;
+            }
+            if (this.clockTimer) {
+                clearInterval(this.clockTimer);
+                this.clockTimer = null;
             }
         },
 
@@ -103,6 +185,7 @@ export default defineComponent({
                 });
                 if (res.ok) {
                     this.importJobs = this.importJobs.filter((j) => j.id !== jobId);
+                    this.trackedJobIds.delete(jobId);
                 }
             } catch {
                 // ignore
@@ -145,10 +228,9 @@ export default defineComponent({
                         }
 
                         queuedSheetCount++;
-                        notify({
-                            text: `Got "${file.name}" — converting it into a playable score now!`,
-                            type: "success",
-                        });
+                        if (respData.job?.id) {
+                            this.trackedJobIds.add(respData.job.id);
+                        }
                         return { type: "sheet", job: respData.job };
                     }
 
@@ -200,8 +282,9 @@ export default defineComponent({
             if (queuedSheetCount > 0) {
                 this.files = [];
                 this.notes = "";
-                await this.fetchImportJobs();
-                this.ensurePolling();
+                this.nowMs = Date.now();
+                await this.fetchImportJobs(false);
+                this.ensureTimers();
             } else if (firstTab) {
                 this.$router.push(`/tab/${firstTab.id}`);
             }
@@ -251,6 +334,94 @@ export default defineComponent({
             </p>
         </div>
 
+        <!-- Live Sheet Music Conversion Queue (shown prominently at top when active/recent) -->
+        <section class="surface-card jobs-card" v-if="importJobs.length > 0">
+            <div class="jobs-header">
+                <h2 class="section-title mb-0">
+                    {{ hasActiveJobs ? "Converting Your Score" : "Recent Uploads" }}
+                </h2>
+                <label class="auto-open-toggle" v-if="hasActiveJobs">
+                    <input type="checkbox" v-model="autoOpenWhenReady" />
+                    <span>Open automatically when ready</span>
+                </label>
+            </div>
+
+            <div class="jobs-list">
+                <div v-for="job in importJobs" :key="job.id" class="job-card" :class="`job-${job.status}`">
+                    <div class="job-top-row">
+                        <div class="job-title-row">
+                            <span class="job-status-dot" :class="`dot-${job.status}`" />
+                            <span class="job-name">
+                                {{ job.tabTitle || job.titleHint || job.originalFilename }}
+                            </span>
+                            <span class="job-badge" :class="`badge-${job.status}`">
+                                {{
+                                    job.status === "queued"
+                                        ? "Queued"
+                                        : job.status === "processing"
+                                        ? `${jobProgress(job)}%`
+                                        : job.status === "done"
+                                        ? "Ready"
+                                        : "Failed"
+                                }}
+                            </span>
+                        </div>
+
+                        <div class="job-actions">
+                            <span class="job-timer" v-if='job.status === "queued" || job.status === "processing"'>
+                                {{ formatElapsed(job) }}
+                            </span>
+                            <router-link
+                                v-if='job.status === "done" && job.tabId'
+                                :to="`/tab/${job.tabId}`"
+                                class="btn btn-sm btn-primary"
+                            >
+                                Open Score
+                            </router-link>
+                            <button
+                                v-if='job.status === "done" || job.status === "error" || job.status === "queued"'
+                                type="button"
+                                class="btn btn-sm btn-outline-secondary job-dismiss"
+                                @click="dismissJob(job.id)"
+                                title="Dismiss"
+                            >
+                                <font-awesome-icon icon="xmark" />
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Progress bar + step tracker for active jobs -->
+                    <template v-if='job.status === "queued" || job.status === "processing"'>
+                        <div class="progress-track">
+                            <div
+                                class="progress-fill"
+                                :class="{ animated: job.status === 'processing' }"
+                                :style="{ width: jobProgress(job) + '%' }"
+                            />
+                        </div>
+
+                        <div class="pipeline-steps">
+                            <span
+                                v-for="s in pipelineSteps"
+                                :key="s.idx"
+                                class="pipeline-step"
+                                :class="{
+                                    done: jobStep(job) > s.idx,
+                                    active: jobStep(job) === s.idx,
+                                }"
+                            >
+                                {{ s.label }}
+                            </span>
+                        </div>
+                    </template>
+
+                    <div class="job-stage">
+                        {{ job.error || job.stage }}
+                    </div>
+                </div>
+            </div>
+        </section>
+
         <section class="surface-card upload-card">
             <Vue3Dropzone
                 v-model="files"
@@ -266,7 +437,7 @@ export default defineComponent({
             </Vue3Dropzone>
 
             <div class="sheet-hint-text mt-2" v-if="hasSheetFilesSelected">
-                Sheet music PDFs and photos are converted into playable scores automatically (usually 1–3 minutes). You can keep browsing while it runs.
+                PDFs and photos are converted into playable scores automatically (~1–2 minutes). You can browse other scores while it runs.
             </div>
 
             <button
@@ -338,60 +509,6 @@ export default defineComponent({
                         <font-awesome-icon :icon='["fas", "plus"]' class="me-1" />
                         Empty Guitar Tab
                     </button>
-                </div>
-            </div>
-        </section>
-
-        <!-- Sheet Music Conversion Queue -->
-        <section class="surface-card jobs-card" v-if="importJobs.length > 0">
-            <div class="jobs-header">
-                <h2 class="section-title mb-0">Processing Scores</h2>
-                <span class="jobs-sub" v-if="hasActiveJobs">Auto-updating...</span>
-            </div>
-
-            <div class="jobs-list">
-                <div v-for="job in importJobs" :key="job.id" class="job-row" :class="`job-${job.status}`">
-                    <div class="job-main">
-                        <div class="job-title-row">
-                            <span class="job-status-dot" :class="`dot-${job.status}`" />
-                            <span class="job-name">
-                                {{ job.tabTitle || job.titleHint || job.originalFilename }}
-                            </span>
-                            <span class="job-badge" :class="`badge-${job.status}`">
-                                {{
-                                    job.status === "queued"
-                                        ? "Queued"
-                                        : job.status === "processing"
-                                        ? "Converting"
-                                        : job.status === "done"
-                                        ? "Ready"
-                                        : "Failed"
-                                }}
-                            </span>
-                        </div>
-                        <div class="job-stage">
-                            {{ job.error || job.stage }}
-                        </div>
-                    </div>
-
-                    <div class="job-actions">
-                        <router-link
-                            v-if='job.status === "done" && job.tabId'
-                            :to="`/tab/${job.tabId}`"
-                            class="btn btn-sm btn-primary"
-                        >
-                            Open Score
-                        </router-link>
-                        <button
-                            v-if='job.status === "done" || job.status === "error" || job.status === "queued"'
-                            type="button"
-                            class="btn btn-sm btn-outline-secondary job-dismiss"
-                            @click="dismissJob(job.id)"
-                            title="Dismiss"
-                        >
-                            <font-awesome-icon icon="xmark" />
-                        </button>
-                    </div>
                 </div>
             </div>
         </section>
@@ -522,41 +639,55 @@ export default defineComponent({
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
     margin-bottom: 12px;
 }
 
-.jobs-sub {
-    font-size: 0.76rem;
-    color: var(--text-muted);
+.auto-open-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    user-select: none;
+
+    input {
+        margin: 0;
+        cursor: pointer;
+    }
 }
 
 .jobs-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
 }
 
-.job-row {
+.job-card {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 12px;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
     border-radius: var(--radius-md);
     background-color: var(--bg-elevated);
     border: 1px solid var(--border-subtle);
 }
 
-.job-main {
-    min-width: 0;
-    flex: 1;
+.job-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
 }
 
 .job-title-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    flex-wrap: wrap;
+    min-width: 0;
+    flex: 1;
 }
 
 .job-status-dot {
@@ -593,7 +724,7 @@ export default defineComponent({
 }
 
 .job-name {
-    font-size: 0.86rem;
+    font-size: 0.88rem;
     font-weight: 600;
     color: var(--text-primary);
     overflow: hidden;
@@ -606,6 +737,7 @@ export default defineComponent({
     font-weight: 600;
     padding: 1px 7px;
     border-radius: 999px;
+    flex-shrink: 0;
 
     &.badge-queued {
         background-color: rgba(245, 158, 11, 0.16);
@@ -628,8 +760,67 @@ export default defineComponent({
     }
 }
 
+.job-timer {
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+}
+
+.progress-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--bg-surface);
+    overflow: hidden;
+}
+
+.progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #3b82f6, #60a5fa);
+    transition: width 0.5s ease;
+
+    &.animated {
+        background: linear-gradient(90deg, #3b82f6 0%, #60a5fa 50%, #3b82f6 100%);
+        background-size: 200% 100%;
+        animation: shimmer-bar 1.8s linear infinite;
+    }
+}
+
+@keyframes shimmer-bar {
+    0% {
+        background-position: 200% 0;
+    }
+    100% {
+        background-position: -200% 0;
+    }
+}
+
+.pipeline-steps {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.pipeline-step {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    opacity: 0.55;
+
+    &.done {
+        color: #34d399;
+        opacity: 0.9;
+    }
+
+    &.active {
+        color: #60a5fa;
+        font-weight: 600;
+        opacity: 1;
+    }
+}
+
 .job-stage {
-    margin-top: 3px;
     font-size: 0.78rem;
     color: var(--text-muted);
 }
@@ -637,7 +828,7 @@ export default defineComponent({
 .job-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-shrink: 0;
 }
 
