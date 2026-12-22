@@ -108,7 +108,36 @@ async function cmdValidate(filePath) {
     const alphaTab = await loadAlphaTab();
     const { Fingers, DynamicValue } = alphaTab.model;
     const bytes = fs.readFileSync(filePath);
-    const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+    let score;
+    try {
+        score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+    } catch (loadErr) {
+        if (filePath.toLowerCase().endsWith(".tex") && alphaTab.importer.AlphaTexImporter) {
+            const imp = new alphaTab.importer.AlphaTexImporter();
+            imp.initFromString(bytes.toString("utf8"), new alphaTab.Settings());
+            try {
+                score = imp.readScore();
+            } catch (texErr) {
+                const diags = [
+                    ...(imp.lexerDiagnostics?.items || []),
+                    ...(imp.parserDiagnostics?.items || []),
+                    ...(imp.semanticDiagnostics?.items || []),
+                ];
+                if (diags.length > 0) {
+                    const errorsOnly = diags.filter((d) => d.severity === 2);
+                    const shown = (errorsOnly.length > 0 ? errorsOnly : diags).slice(0, 15);
+                    const formatted = shown.map((d) => {
+                        const loc = d.start ? `L${d.start.line}:C${d.start.col}` : "?";
+                        return `  ${loc} [${d.code || "ERR"}] ${d.message}`;
+                    }).join("\n");
+                    throw new Error(`AlphaTex syntax/semantic errors:\n${formatted}`);
+                }
+                throw texErr;
+            }
+        } else {
+            throw loadErr;
+        }
+    }
 
     let lfCount = 0;
     let rfCount = 0;
