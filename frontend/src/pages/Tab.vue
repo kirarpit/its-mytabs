@@ -70,11 +70,12 @@ class VoiceFilterMidiGenerator extends alphaTab.midi.MidiFileGenerator {
         super._generateTrack(track);
         if (this.harmonicTracks.has(track.index)) {
             const hCh = getHarmonicChannelForTrack(track.index);
-            this._handler.addProgramChange(track.index, 0, hCh, 31);
-            const vol = Math.min(127, Math.round((track.playbackInfo?.volume ?? 15) * 8));
-            this._handler.addControlChange(track.index, 0, hCh, 7, vol);
-            const pan = Math.min(127, Math.max(0, Math.round((track.playbackInfo?.balance ?? 8) * 8)));
-            this._handler.addControlChange(track.index, 0, hCh, 10, pan);
+            this._generateChannel(track, hCh, {
+                volume: track.playbackInfo.volume,
+                balance: track.playbackInfo.balance,
+                bank: 0,
+                program: 31,
+            });
         }
     }
 
@@ -86,6 +87,11 @@ class VoiceFilterMidiGenerator extends alphaTab.midi.MidiFileGenerator {
             let cur = note;
             while (cur.isTieDestination && cur.tieOrigin) {
                 cur = cur.tieOrigin;
+                if (cur.isHarmonic) return getHarmonicChannelForTrack(track.index);
+            }
+            cur = note;
+            while (cur.isTieOrigin && cur.tieDestination) {
+                cur = cur.tieDestination;
                 if (cur.isHarmonic) return getHarmonicChannelForTrack(track.index);
             }
         }
@@ -1542,6 +1548,7 @@ export default defineComponent({
                 this.api.playerReady.on(() => {
                     this.synthReady = true;
                     this.applyMasterVolume();
+                    this.syncHarmonicChannelStates();
                     this.restorePlaybackRange();
                     if (this.savedPlaybackRange) {
                         setTimeout(() => this.seekToHighlightedRangeStart(), 0);
@@ -1555,22 +1562,25 @@ export default defineComponent({
                 });
 
                 // Automatically route guitar harmonics ({nh}/{ah}/{ph}/{th}/{sh}) to our
-                // dedicated calibrated Nylon Harmonics preset (Program 31) when a score has harmonics.
-                this._appliedHarmonicMidiForScore = null;
-                this.api.midiLoaded.on(() => {
-                    if (
-                        !this.api ||
-                        !this.api.score ||
-                        !this.api.player ||
-                        this.currentAudio !== "synth" ||
-                        this._isApplyingCustomMidi
-                    ) {
+                // dedicated calibrated Nylon Harmonics preset (Program 31) before AlphaSynth
+                // loads the MIDI. Uses `midiLoad` (not `midiLoaded`, which has an upstream
+                // infinite-recursion bug in alphaTab 1.8.4's AlphaSynthWebWorkerApi.loadedMidiInfo).
+                this.api.midiLoad.on((midiFile) => {
+                    if (!this.api?.score || !scoreHasHarmonics(this.api.score)) {
                         return;
                     }
-                    if (this._appliedHarmonicMidiForScore !== this.api.score && scoreHasHarmonics(this.api.score)) {
-                        this._appliedHarmonicMidiForScore = this.api.score;
-                        this.applyVoiceMutes();
-                    }
+                    const mutedSet = new Set(
+                        Object.entries(this.mutedVoices || {})
+                            .filter(([, muted]) => Boolean(muted))
+                            .map(([idx]) => Number(idx)),
+                    );
+                    const customMidi = new alphaTab.midi.MidiFile();
+                    const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(customMidi);
+                    const gen = new VoiceFilterMidiGenerator(this.api.score, this.api.settings, handler, mutedSet);
+                    gen.applyTranspositionPitches = false;
+                    gen.generate();
+                    midiFile.tracks = customMidi.tracks;
+                    midiFile.tickShift = customMidi.tickShift;
                 });
 
                 // Clicking on the score seeks. When already playing with count-in
@@ -2526,10 +2536,22 @@ export default defineComponent({
                 if (track.isPercussion || !isGuitarProgram(track.playbackInfo?.program)) continue;
                 const hCh = getHarmonicChannelForTrack(track.index);
                 const muted = Boolean(this.muteTrackList[track.index]);
+                const solo = this.soloTrackID === track.index;
                 this.api.player.setChannelMute?.(hCh, muted);
+                this.api.player.setChannelSolo?.(hCh, solo);
                 const vol = this.trackVolumes[track.index];
-                if (typeof vol === "number") {
+                const baseVol = (track.playbackInfo?.volume ?? 15) / 16;
+                if (typeof vol === "number" && vol !== 100) {
                     this.api.player.setChannelVolume?.(hCh, vol / 100);
+                } else {
+                    this.api.player.setChannelVolume?.(hCh, baseVol);
+                }
+                const transpositionPitch =
+                    track.index < (this.api.settings?.notation?.transpositionPitches?.length ?? 0)
+                        ? this.api.settings.notation.transpositionPitches[track.index]
+                        : -(track.staves?.[0]?.transpositionPitch ?? 0);
+                if (transpositionPitch) {
+                    this.api.player.setChannelTranspositionPitch?.(hCh, transpositionPitch);
                 }
             }
         },
@@ -2595,21 +2617,16 @@ export default defineComponent({
                 this.api.pause();
             }
 
-            if (mutedSet.size === 0 && !scoreHasHarmonics(this.api.score)) {
+            if (mutedSet.size === 0) {
                 this.api.loadMidiForScore();
             } else {
-                this._isApplyingCustomMidi = true;
-                try {
-                    const midiFile = new alphaTab.midi.MidiFile();
-                    const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile);
-                    const gen = new VoiceFilterMidiGenerator(this.api.score, this.api.settings, handler, mutedSet);
-                    gen.generate();
-                    this.api.player.loadMidiFile(midiFile);
-                } finally {
-                    setTimeout(() => {
-                        this._isApplyingCustomMidi = false;
-                    }, 120);
-                }
+                const midiFile = new alphaTab.midi.MidiFile();
+                const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile);
+                const gen = new VoiceFilterMidiGenerator(this.api.score, this.api.settings, handler, mutedSet);
+                gen.applyTranspositionPitches = false;
+                gen.generate();
+                this.api.player.loadMidiFile(midiFile);
+                this.api.player.applyTranspositionPitches?.(gen.transpositionPitches);
             }
 
             // Re-apply track mutes/volumes and restore tick/range after MIDI reloads
