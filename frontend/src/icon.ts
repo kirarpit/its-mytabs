@@ -14,10 +14,12 @@ import {
     faChevronDown,
     faCloudArrowUp,
     faCode,
+    faEye,
     faFile,
     faFloppyDisk,
     faFolder,
     faGear,
+    faHandPointer,
     faHeadphones,
     faLayerGroup,
     faMagnifyingGlass,
@@ -74,7 +76,9 @@ library.add([
     faWaveSquare,
     faCloudArrowUp,
     faCode,
+    faEye,
     faFloppyDisk,
+    faHandPointer,
     faPrint,
 ]);
 

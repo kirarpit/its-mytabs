@@ -20,14 +20,29 @@ import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { isLoggedIn } from "../auth-client.js";
 import { getKeySignature } from "../util.ts";
 import { countIn } from "../count-in.ts";
+import { metronomeEngine } from "../metronome.ts";
 import { setupSelection } from "../selection.ts";
 import { SettingSchema } from "../zod.ts";
 
 const alphaTab = await import("@coderline/alphatab");
 const { FingeringMode, LayoutMode, NotationElement, PlayerOutputMode, ScrollMode, StaveProfile } = alphaTab;
 
+class VoiceFilterMidiGenerator extends alphaTab.midi.MidiFileGenerator {
+    constructor(score, settings, handler, mutedVoices) {
+        super(score, settings, handler);
+        this.mutedVoices = mutedVoices;
+    }
+
+    _generateVoice(voice, barStartTick, track, bar, channel) {
+        if (this.mutedVoices && this.mutedVoices.has(voice.index)) {
+            return;
+        }
+        return super._generateVoice(voice, barStartTick, track, bar, channel);
+    }
+}
+
 const ZOOM_STEPS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5];
-const SPEED_PRESETS = [50, 60, 70, 75, 80, 90, 100, 110, 125];
+const SPEED_PRESETS = [50, 65, 75, 85, 100, 115];
 
 const speedActionBuffer = new ActionBuffer(150);
 const syncOffsetYoutubeActionBuffer = new ActionBuffer(200);
@@ -64,8 +79,26 @@ export default defineComponent({
             showAudioList: false,
             showDisplayMenu: false,
             showSpeedMenu: false,
+            showMetronomeMenu: false,
             speedPresets: SPEED_PRESETS,
+            scoreTempo: 120,
+            currentBaseTempo: 120,
             currentModifiedTempo: 120,
+            tapTimes: [],
+            metronomeSound: "woodblock",
+            metronomeSubdivision: 1,
+            metronomeAccent: true,
+            metronomeVolume: 72,
+            metronomeSubtoneVolume: 55,
+            standaloneMetronome: false,
+            activeBeatIndex: -1,
+            activeSubIndex: 0,
+            currentBeatsPerBar: 4,
+            currentTimeSignatureLabel: "4/4",
+            showAllTracks: false,
+            trackVolumes: {},
+            voiceCount: 1,
+            mutedVoices: {},
             cursorSyncRaf: null,
             lastSynthPos: null,
             synthReady: false,
@@ -216,6 +249,57 @@ export default defineComponent({
         isClassicalNylonTrack() {
             const track = this.tracks.find((t) => t.id === this.selectedTrack) ?? this.tracks[this.selectedTrack];
             return track?.program === 24;
+        },
+
+        effectiveBpm() {
+            const base = this.currentBaseTempo || this.scoreTempo || 120;
+            return Math.max(20, Math.round(base * (this.speed / 100)));
+        },
+
+        isTempoModified() {
+            return Math.abs(this.speed - 100) >= 0.4;
+        },
+
+        tempoSliderMax() {
+            return Math.max(220, Math.round((this.scoreTempo || 120) * 2));
+        },
+
+        metronomeSubdivisionBadge() {
+            const badges = { 1: "", 2: "♫", 3: "♪³", 4: "♬" };
+            return badges[this.metronomeSubdivision] || "";
+        },
+
+        hasAnyPartMuted() {
+            return (
+                Object.values(this.muteTrackList).some(Boolean) ||
+                Object.values(this.mutedVoices).some(Boolean)
+            );
+        },
+
+        partsButtonLabel() {
+            if (this.showAllTracks && this.tracks.length > 1) {
+                return `All Parts (${this.tracks.length})`;
+            }
+            if (this.tracks.length > 0) {
+                const track = this.tracks.find((t) => t.id === this.selectedTrack) ?? this.tracks[0];
+                return track?.name || "Part";
+            }
+            return "Loading...";
+        },
+
+        voiceLabels() {
+            const count = this.voiceCount || 1;
+            if (count <= 1) return [];
+            if (count === 2) {
+                return [
+                    { id: 0, name: "Upper Voice (Melody)" },
+                    { id: 1, name: "Lower Voice (Bass)" },
+                ];
+            }
+            return Array.from({ length: count }, (_, i) => ({
+                id: i,
+                name: i === 0 ? "Voice 1 (Melody)" : i === count - 1 ? `Voice ${i + 1} (Bass)` : `Voice ${i + 1}`,
+            }));
         },
 
         synthSourceLabel() {
@@ -398,11 +482,19 @@ export default defineComponent({
             }
 
             if (this.playing) {
+                // Stop standalone practice metronome cleanly before handing off to score-synced playback
+                if (this.standaloneMetronome) {
+                    this.stopStandaloneMetronome();
+                }
+
                 // Keep the endpoint open for keyboard play (no pointerdown)
                 this.keepAudioDeviceAwake();
 
                 this.api.settings.player.scrollMode = this.scrollMode;
                 this.api.updateSettings();
+
+                // Always keep alphaTab's built-in metronome muted; our Web Audio metronome handles subdivisions & accents
+                this.api.metronomeVolume = 0;
 
                 // alphaTab only supports count-in natively for the synthesizer player.
                 // For external audio sources, play a custom Web Audio count-in first.
@@ -412,10 +504,17 @@ export default defineComponent({
                     this.api.play();
                 }
 
+                if (this.enableMetronome) {
+                    metronomeEngine.unlock();
+                    metronomeEngine.startSynced();
+                }
+
                 this.startCursorSyncLoop();
                 requestWakeLock();
             } else {
                 this.stopCursorSyncLoop();
+                metronomeEngine.stopSynced();
+                this.activeBeatIndex = -1;
                 countIn.cancel();
                 this.isCountingIn = false;
                 this.api.pause();
@@ -460,12 +559,21 @@ export default defineComponent({
             if (!this.api) {
                 return;
             }
-            if (this.enableMetronome) {
-                this.api.metronomeVolume = 1;
-            } else {
-                this.api.metronomeVolume = 0;
-            }
+            // Our custom Web Audio metronomeEngine handles all metronome sounds (subdivisions, triplets, accents)
+            this.api.metronomeVolume = 0;
             this.setConfig("enableMetronome", this.enableMetronome);
+            if (this.playing) {
+                if (this.enableMetronome) {
+                    metronomeEngine.unlock();
+                    metronomeEngine.startSynced();
+                    if (this.lastSynthPos) {
+                        this.pushMetronomeSyncAnchor(this.lastSynthPos.tick, this.lastSynthPos.modifiedTempo);
+                    }
+                } else {
+                    metronomeEngine.stopSynced();
+                    this.activeBeatIndex = -1;
+                }
+            }
         },
 
         isLooping() {
@@ -480,22 +588,27 @@ export default defineComponent({
             if (!this.api) {
                 return;
             }
-            console.log("Speed changed to:", newVal);
-
-            let speed = newVal;
+            let speed = Number(newVal);
 
             if (typeof speed !== "number" || isNaN(speed)) {
                 speed = 100;
             } else if (speed < 20) {
                 speed = 20;
-            } else if (speed > 1000) {
-                speed = 1000;
+            } else if (speed > 400) {
+                speed = 400;
             }
 
-            // Rate limit the speed change action
+            // Update standalone metronome immediately so tempo feels instant
+            metronomeEngine.updateStandaloneTempo(this.effectiveBpm, this.currentBeatsPerBar);
+            if (this.playing && this.enableMetronome) {
+                metronomeEngine.resetSyncHistory();
+            }
+
+            // Rate limit the speed change action (4 decimal places for exact BPM accuracy)
             speedActionBuffer.run(() => {
-                this.api.playbackSpeed = parseFloat((speed / 100).toFixed(2));
-                this.setConfig("speed", speed);
+                if (!this.api) return;
+                this.api.playbackSpeed = parseFloat((speed / 100).toFixed(4));
+                this.setConfig("speed", parseFloat(speed.toFixed(2)));
             });
         },
 
@@ -561,6 +674,14 @@ export default defineComponent({
         this.setting = SettingSchema.parse({ ...this.globalSetting, ...tabOverrides });
         this.toolbarHidden = this.setting.toolbarAutoHide;
         this.loadSavedVolume();
+        this.loadSavedMetronomeSettings();
+        metronomeEngine.setOnPulse((ev) => {
+            this.activeBeatIndex = ev.beatIndex;
+            this.activeSubIndex = ev.subIndex;
+            if (ev.beatsPerBar > 0) {
+                this.currentBeatsPerBar = ev.beatsPerBar;
+            }
+        });
         const urlParams = new URLSearchParams(window.location.search);
 
         try {
@@ -647,6 +768,15 @@ export default defineComponent({
                             this.showSpeedMenu = false;
                         }
                     }
+
+                    // Metronome popover
+                    if (this.showMetronomeMenu) {
+                        const sel = this.$refs.metronomeSelector;
+                        const menu = this.$refs.metronomeMenu;
+                        if (sel && menu && !sel.contains(e.target) && !menu.contains(e.target)) {
+                            this.showMetronomeMenu = false;
+                        }
+                    }
                 } catch (err) {
                     console.error(err);
                 }
@@ -689,6 +819,7 @@ export default defineComponent({
         }
         clearTimeout(this._resizeTimer);
         this.closeKeepAwakeContext();
+        metronomeEngine.destroy();
 
         if (this._onDocumentClick) {
             window.removeEventListener("click", this._onDocumentClick);
@@ -738,6 +869,7 @@ export default defineComponent({
         },
 
         metronome() {
+            metronomeEngine.unlock();
             this.enableMetronome = !this.enableMetronome;
         },
 
@@ -1146,10 +1278,13 @@ export default defineComponent({
                 this.synthReady = false;
                 this.applyFingeringSettings();
 
-                // Track live modified tempo + AudioContext timestamp for sample-accurate cursor sync
+                // Track live modified tempo + AudioContext timestamp for sample-accurate cursor & metronome sync
                 this.api.playerPositionChanged.on((e) => {
                     if (!e) {
                         return;
+                    }
+                    if (e.originalTempo > 0) {
+                        this.currentBaseTempo = Math.round(e.originalTempo);
                     }
                     if (e.modifiedTempo > 0) {
                         this.currentModifiedTempo = e.modifiedTempo;
@@ -1158,20 +1293,27 @@ export default defineComponent({
                     const cursorSpeed = e.originalTempo > 0 ? e.modifiedTempo / e.originalTempo : 1;
                     this.lastSynthPos = {
                         tick: e.currentTick,
-                        modifiedTempo: e.modifiedTempo > 0 ? e.modifiedTempo : this.currentModifiedTempo || 120,
+                        modifiedTempo: e.modifiedTempo > 0 ? e.modifiedTempo : this.currentModifiedTempo || this.effectiveBpm,
                         cursorSpeed,
                         ctxTime: ctx ? ctx.currentTime : null,
                         perfTime: performance.now(),
                         isSeek: !!e.isSeek,
                     };
+                    this.updateCurrentBarMeter(e.currentTick);
                     if (e.isSeek) {
                         this.lastRenderedTick = null;
+                        metronomeEngine.resetSyncHistory();
                         this.saveLastTick(e.currentTick);
-                    } else if (this.playing && e.currentTick > 0) {
-                        const now = Date.now();
-                        if (!this._lastSavedTickAt || now - this._lastSavedTickAt >= 1500) {
-                            this._lastSavedTickAt = now;
-                            this.saveLastTick(e.currentTick);
+                    } else if (this.playing && e.currentTick >= 0) {
+                        if (this.enableMetronome && !this.isCountingIn) {
+                            this.pushMetronomeSyncAnchor(e.currentTick, this.lastSynthPos.modifiedTempo);
+                        }
+                        if (e.currentTick > 0) {
+                            const now = Date.now();
+                            if (!this._lastSavedTickAt || now - this._lastSavedTickAt >= 1500) {
+                                this._lastSavedTickAt = now;
+                                this.saveLastTick(e.currentTick);
+                            }
                         }
                     }
                 });
@@ -1414,15 +1556,27 @@ export default defineComponent({
                         api.score.masterBars[0].tempoAutomations[0].isVisible = true;
                     }
 
-                    // Get key signature
+                    // Get key signature & initial tempo / meter from the score
                     const firstBar = this.api.score.tracks[trackID].staves[0].bars[0];
                     this.keySignature = getKeySignature(firstBar);
+
+                    const rawScoreTempo =
+                        score.masterBars?.[0]?.tempoAutomations?.[0]?.value || score.tempo || 120;
+                    this.scoreTempo = Math.max(20, Math.round(rawScoreTempo));
+                    this.currentBaseTempo = this.scoreTempo;
+                    this.currentModifiedTempo = this.scoreTempo;
+                    if (score.masterBars?.length > 0) {
+                        const mb0 = score.masterBars[0];
+                        this.currentBeatsPerBar = mb0.timeSignatureNumerator || 4;
+                        this.currentTimeSignatureLabel = `${mb0.timeSignatureNumerator || 4}/${mb0.timeSignatureDenominator || 4}`;
+                    }
 
                     // Set Audio source
                     this.currentAudio = this.getConfig("audio", "synth");
 
                     // Metronome
                     this.enableMetronome = this.getConfig("enableMetronome", false);
+                    this.api.metronomeVolume = 0;
 
                     // Count in
                     this.enableCountIn = this.getConfig("enableCountIn", false);
@@ -1433,6 +1587,7 @@ export default defineComponent({
                     // Speed
                     this.speed = 100;
                     this.speed = this.getConfig("speed", 100);
+                    metronomeEngine.updateStandaloneTempo(this.effectiveBpm, this.currentBeatsPerBar);
 
                     // Scroll Mode
                     // Force Smooth from horizontal tab
@@ -1443,6 +1598,7 @@ export default defineComponent({
                     }
 
                     this.tracks = [];
+                    const initVols = {};
 
                     // List all tracks
                     score.tracks.forEach((track) => {
@@ -1458,9 +1614,14 @@ export default defineComponent({
                             name,
                             program: track.playbackInfo.program,
                         });
+                        initVols[track.index] = 100;
                     });
+                    this.trackVolumes = initVols;
+                    this.showAllTracks = false;
+                    this.mutedVoices = {};
 
                     this.selectedTrack = trackID;
+                    this.updateVoiceCount();
 
                     this.enableBackingTrack = this.hasBackingTrack();
 
@@ -1487,6 +1648,10 @@ export default defineComponent({
 
         destroyContainer() {
             this.stopCursorSyncLoop();
+            metronomeEngine.stopSynced();
+            metronomeEngine.stopStandalone();
+            this.standaloneMetronome = false;
+            this.activeBeatIndex = -1;
             this.origCursorUpdateTick = null;
             this.lastSynthPos = null;
             this.lastRenderedTick = null;
@@ -2209,6 +2374,7 @@ export default defineComponent({
          */
         async changeTrack(trackID) {
             const fromDrum = this.isDrum();
+            this.showAllTracks = false;
             this.selectedTrack = trackID;
             const isDrum = this.isDrum();
 
@@ -2219,6 +2385,7 @@ export default defineComponent({
             } else {
                 this.api.renderTracks([this.api.score.tracks[trackID]]);
                 this.setConfig("trackID", trackID);
+                this.updateVoiceCount();
             }
 
             // A practice range is tied to the previous instrument's bars, so it
@@ -2229,28 +2396,141 @@ export default defineComponent({
             this.closeAllList();
         },
 
-        showList(type) {
-            if (type === "track") {
-                this.showTrackList = !this.showTrackList;
-                this.showAudioList = false;
-                this.showDisplayMenu = false;
-                this.showSpeedMenu = false;
-            } else if (type === "audio") {
-                this.showAudioList = !this.showAudioList;
-                this.showTrackList = false;
-                this.showDisplayMenu = false;
-                this.showSpeedMenu = false;
-            } else if (type === "display") {
-                this.showDisplayMenu = !this.showDisplayMenu;
-                this.showTrackList = false;
-                this.showAudioList = false;
-                this.showSpeedMenu = false;
-            } else if (type === "speed") {
-                this.showSpeedMenu = !this.showSpeedMenu;
-                this.showTrackList = false;
-                this.showAudioList = false;
-                this.showDisplayMenu = false;
+        toggleShowAllTracks() {
+            if (!this.api || !this.api.score || this.api.score.tracks.length <= 1) {
+                return;
             }
+            this.showAllTracks = !this.showAllTracks;
+            if (this.showAllTracks) {
+                this.api.renderTracks(this.api.score.tracks);
+            } else {
+                const t = this.api.score.tracks[this.selectedTrack] || this.api.score.tracks[0];
+                this.api.renderTracks([t]);
+            }
+        },
+
+        playAlongDuetMode(mode) {
+            if (!this.api || !this.api.score || this.api.score.tracks.length < 2) {
+                return;
+            }
+            this.soloTrackID = -1;
+            const tracks = this.api.score.tracks;
+            if (mode === "both") {
+                this.api.changeTrackMute(tracks, false);
+                this.muteTrackList = {};
+            } else if (mode === "play-0") {
+                // User plays Part 1 -> mute Part 1 so app plays Part 2
+                this.api.changeTrackMute([tracks[0]], true);
+                this.api.changeTrackMute(tracks.slice(1), false);
+                this.muteTrackList = { 0: true };
+            } else if (mode === "play-1") {
+                // User plays Part 2 -> mute Part 2 so app plays Part 1
+                this.api.changeTrackMute([tracks[0]], false);
+                this.api.changeTrackMute([tracks[1]], true);
+                this.muteTrackList = { 1: true };
+            }
+        },
+
+        updateVoiceCount() {
+            if (!this.api?.score?.tracks) {
+                this.voiceCount = 1;
+                return;
+            }
+            const track = this.api.score.tracks[this.selectedTrack];
+            if (!track?.staves?.[0]?.bars) {
+                this.voiceCount = 1;
+                return;
+            }
+            let maxVoices = 1;
+            for (const bar of track.staves[0].bars) {
+                const nonEmpty = (bar.voices || []).filter((v) => !v.isEmpty).length;
+                if (nonEmpty > maxVoices) maxVoices = nonEmpty;
+            }
+            this.voiceCount = maxVoices;
+        },
+
+        toggleVoiceMute(voiceIdx) {
+            this.mutedVoices = {
+                ...this.mutedVoices,
+                [voiceIdx]: !this.mutedVoices[voiceIdx],
+            };
+            this.applyVoiceMutes();
+        },
+
+        setVoicePlayAlongMode(mode) {
+            if (mode === "all") {
+                this.mutedVoices = {};
+            } else if (mode === "mute-melody") {
+                this.mutedVoices = { 0: true };
+            } else if (mode === "mute-bass") {
+                const next = {};
+                for (let i = 1; i < this.voiceCount; i++) {
+                    next[i] = true;
+                }
+                this.mutedVoices = next;
+            }
+            this.applyVoiceMutes();
+        },
+
+        applyVoiceMutes() {
+            if (!this.api || !this.api.score || !this.api.player) {
+                return;
+            }
+            const mutedSet = new Set(
+                Object.entries(this.mutedVoices)
+                    .filter(([, muted]) => Boolean(muted))
+                    .map(([idx]) => Number(idx)),
+            );
+
+            const wasPlaying = this.playing;
+            const savedTick = this.api.tickPosition || 0;
+            const savedRange = this.api.playbackRange
+                ? { startTick: this.api.playbackRange.startTick, endTick: this.api.playbackRange.endTick }
+                : null;
+
+            if (wasPlaying) {
+                this.api.pause();
+            }
+
+            if (mutedSet.size === 0) {
+                this.api.loadMidiForScore();
+            } else {
+                const midiFile = new alphaTab.midi.MidiFile();
+                const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile);
+                const gen = new VoiceFilterMidiGenerator(this.api.score, this.api.settings, handler, mutedSet);
+                gen.generate();
+                this.api.player.loadMidiFile(midiFile);
+            }
+
+            // Re-apply track mutes/volumes and restore tick/range after MIDI reloads
+            setTimeout(() => {
+                if (!this.api || !this.api.score) return;
+                for (const track of this.api.score.tracks) {
+                    const muted = Boolean(this.muteTrackList[track.index]);
+                    this.api.changeTrackMute([track], muted);
+                    const vol = this.trackVolumes[track.index];
+                    if (typeof vol === "number" && vol !== 100) {
+                        this.api.changeTrackVolume([track], vol / 100);
+                    }
+                }
+                if (savedRange) {
+                    this.api.playbackRange = savedRange;
+                }
+                if (savedTick > 0) {
+                    this.api.tickPosition = savedTick;
+                }
+                if (wasPlaying) {
+                    this.api.play();
+                }
+            }, 60);
+        },
+
+        showList(type) {
+            this.showTrackList = type === "track" ? !this.showTrackList : false;
+            this.showAudioList = type === "audio" ? !this.showAudioList : false;
+            this.showDisplayMenu = type === "display" ? !this.showDisplayMenu : false;
+            this.showSpeedMenu = type === "speed" ? !this.showSpeedMenu : false;
+            this.showMetronomeMenu = type === "metronome" ? !this.showMetronomeMenu : false;
         },
 
         closeAllList() {
@@ -2258,16 +2538,214 @@ export default defineComponent({
             this.showAudioList = false;
             this.showDisplayMenu = false;
             this.showSpeedMenu = false;
+            this.showMetronomeMenu = false;
         },
 
         setSpeed(val) {
-            const num = Math.max(20, Math.min(1000, Math.round(Number(val) || 100)));
-            this.speed = num;
+            const num = Math.max(20, Math.min(400, Number(val) || 100));
+            this.speed = parseFloat(num.toFixed(2));
         },
 
         stepSpeed(delta) {
             const cur = Number(this.speed) || 100;
             this.setSpeed(cur + delta);
+        },
+
+        setBpm(targetBpm) {
+            const clamped = Math.max(20, Math.min(300, Math.round(Number(targetBpm) || this.scoreTempo || 120)));
+            const base = this.currentBaseTempo || this.scoreTempo || 120;
+            const nextSpeed = (clamped / base) * 100;
+            this.setSpeed(nextSpeed);
+        },
+
+        stepBpm(delta) {
+            this.setBpm(this.effectiveBpm + delta);
+        },
+
+        resetTempo() {
+            this.speed = 100;
+        },
+
+        tapTempo() {
+            const now = performance.now();
+            if (this.tapTimes.length > 0 && now - this.tapTimes[this.tapTimes.length - 1] > 2500) {
+                this.tapTimes = [];
+            }
+            this.tapTimes.push(now);
+            if (this.tapTimes.length > 6) {
+                this.tapTimes.shift();
+            }
+            if (this.tapTimes.length >= 2) {
+                let sum = 0;
+                for (let i = 1; i < this.tapTimes.length; i++) {
+                    sum += this.tapTimes[i] - this.tapTimes[i - 1];
+                }
+                const avgMs = sum / (this.tapTimes.length - 1);
+                if (avgMs > 150) {
+                    this.setBpm(Math.round(60000 / avgMs));
+                }
+            }
+        },
+
+        presetBpm(pct) {
+            const base = this.currentBaseTempo || this.scoreTempo || 120;
+            return Math.max(20, Math.round(base * (pct / 100)));
+        },
+
+        loadSavedMetronomeSettings() {
+            try {
+                const raw = localStorage.getItem("mytabsMetronome");
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (["woodblock", "mechanical", "soft"].includes(parsed.sound)) {
+                        this.metronomeSound = parsed.sound;
+                    }
+                    if ([1, 2, 3, 4].includes(Number(parsed.subdivision))) {
+                        this.metronomeSubdivision = Number(parsed.subdivision);
+                    }
+                    if (typeof parsed.accent === "boolean") {
+                        this.metronomeAccent = parsed.accent;
+                    }
+                    if (typeof parsed.volume === "number") {
+                        this.metronomeVolume = Math.max(0, Math.min(100, Math.round(parsed.volume)));
+                    }
+                    if (typeof parsed.subtoneVolume === "number") {
+                        this.metronomeSubtoneVolume = Math.max(0, Math.min(100, Math.round(parsed.subtoneVolume)));
+                    }
+                }
+            } catch {
+                // ignore
+            }
+            this.syncMetronomeEngineConfig();
+        },
+
+        saveMetronomeSettings() {
+            this.syncMetronomeEngineConfig();
+            try {
+                localStorage.setItem(
+                    "mytabsMetronome",
+                    JSON.stringify({
+                        sound: this.metronomeSound,
+                        subdivision: this.metronomeSubdivision,
+                        accent: this.metronomeAccent,
+                        volume: this.metronomeVolume,
+                        subtoneVolume: this.metronomeSubtoneVolume,
+                    }),
+                );
+            } catch {
+                // ignore
+            }
+        },
+
+        syncMetronomeEngineConfig() {
+            metronomeEngine.updateConfig({
+                sound: this.metronomeSound,
+                subdivision: this.metronomeSubdivision,
+                accentFirstBeat: this.metronomeAccent,
+                volume: this.metronomeVolume / 100,
+                subtoneVolume: this.metronomeSubtoneVolume / 100,
+            });
+        },
+
+        setMetronomeSubdivision(sub) {
+            metronomeEngine.unlock();
+            this.metronomeSubdivision = sub;
+            this.saveMetronomeSettings();
+        },
+
+        setMetronomeSound(sound) {
+            metronomeEngine.unlock();
+            this.metronomeSound = sound;
+            this.saveMetronomeSettings();
+        },
+
+        toggleMetronomeAccent() {
+            this.metronomeAccent = !this.metronomeAccent;
+            this.saveMetronomeSettings();
+        },
+
+        setMetronomeVolume(val) {
+            this.metronomeVolume = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
+            this.saveMetronomeSettings();
+        },
+
+        setMetronomeSubtoneVolume(val) {
+            this.metronomeSubtoneVolume = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
+            this.saveMetronomeSettings();
+        },
+
+        toggleStandaloneMetronome() {
+            metronomeEngine.unlock();
+            if (this.standaloneMetronome) {
+                this.stopStandaloneMetronome();
+            } else {
+                if (this.playing) {
+                    this.pause();
+                }
+                this.syncMetronomeEngineConfig();
+                this.standaloneMetronome = true;
+                metronomeEngine.startStandalone(this.effectiveBpm, this.currentBeatsPerBar);
+            }
+        },
+
+        stopStandaloneMetronome() {
+            this.standaloneMetronome = false;
+            metronomeEngine.stopStandalone();
+            this.activeBeatIndex = -1;
+        },
+
+        getExpandedMasterBars() {
+            const cacheBars = this.api?.tickCache?.masterBars;
+            if (Array.isArray(cacheBars) && cacheBars.length > 0) {
+                return cacheBars.map((m) => ({
+                    start: m.start,
+                    timeSignatureNumerator: m.masterBar?.timeSignatureNumerator || 4,
+                    timeSignatureDenominator: m.masterBar?.timeSignatureDenominator || 4,
+                }));
+            }
+            const scoreBars = this.api?.score?.masterBars;
+            if (Array.isArray(scoreBars) && scoreBars.length > 0) {
+                return scoreBars.map((mb) => ({
+                    start: mb.start,
+                    timeSignatureNumerator: mb.timeSignatureNumerator || 4,
+                    timeSignatureDenominator: mb.timeSignatureDenominator || 4,
+                }));
+            }
+            return [];
+        },
+
+        updateCurrentBarMeter(tick) {
+            const bars = this.getExpandedMasterBars();
+            if (!bars.length) return;
+            let lo = 0;
+            let hi = bars.length - 1;
+            let idx = 0;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                if (bars[mid].start <= tick) {
+                    idx = mid;
+                    lo = mid + 1;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            const b = bars[idx];
+            if (b) {
+                this.currentBeatsPerBar = b.timeSignatureNumerator || 4;
+                this.currentTimeSignatureLabel = `${b.timeSignatureNumerator || 4}/${b.timeSignatureDenominator || 4}`;
+            }
+        },
+
+        pushMetronomeSyncAnchor(tick, bpm) {
+            const bars = this.getExpandedMasterBars();
+            if (!bars.length) return;
+            metronomeEngine.updateSyncAnchor({
+                tick,
+                bpm: bpm > 0 ? bpm : this.effectiveBpm,
+                ctxTime: performance.now() / 1000,
+                isAudioCtxTime: false,
+                masterBars: bars,
+            });
         },
 
         loadSavedVolume() {
@@ -3317,8 +3795,12 @@ export default defineComponent({
             if (!this.api) {
                 return;
             }
+            const pct = Math.max(0, Math.min(150, Math.round(Number(volume) || 0)));
+            this.trackVolumes = { ...this.trackVolumes, [trackID]: pct };
             const track = this.api.score.tracks.find(({ index }) => index === trackID);
-            this.api.changeTrackVolume(track, volume / 100);
+            if (track) {
+                this.api.changeTrackVolume([track], pct / 100);
+            }
         },
 
         edit() {
@@ -3928,7 +4410,7 @@ export default defineComponent({
         <!-- Compact 44px Bottom Transport Bar -->
         <div class="toolbar" :class='{ "auto-hide": setting.toolbarAutoHide }'>
             <div class="dock-inner scroll">
-                <!-- Transport -->
+                <!-- Transport & Tempo (BPM) -->
                 <div class="dock-group">
                     <button
                         type="button"
@@ -3951,23 +4433,63 @@ export default defineComponent({
                         <font-awesome-icon :icon='["fas", "rotate-left"]' />
                         <span class="dock-label compact-hide">Restart</span>
                     </button>
+
+                    <div
+                        class="speed-control tempo-control selector"
+                        ref="speedSelector"
+                        :title="`Tempo: ♩ = ${effectiveBpm} BPM (${Math.round(speed)}% of score ${scoreTempo} BPM)`"
+                    >
+                        <button
+                            type="button"
+                            class="speed-step-btn"
+                            @click="stepBpm(-5)"
+                            :disabled="effectiveBpm <= 20"
+                            aria-label="Decrease tempo 5 BPM"
+                            title="Slower (-5 BPM)"
+                        >
+                            <font-awesome-icon :icon='["fas", "minus"]' />
+                        </button>
+                        <button
+                            type="button"
+                            class="button speed-value tempo-value"
+                            :class="{ active: showSpeedMenu || isTempoModified }"
+                            @click='showList("speed")'
+                            title="Adjust playback tempo (BPM, Tap Tempo &amp; practice presets)"
+                            data-testid="tempo-btn"
+                        >
+                            <span class="tempo-note" aria-hidden="true">♩</span>
+                            <span>{{ effectiveBpm }}</span>
+                            <span class="tempo-unit compact-hide">BPM</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="speed-step-btn"
+                            @click="stepBpm(5)"
+                            :disabled="effectiveBpm >= 300"
+                            aria-label="Increase tempo 5 BPM"
+                            title="Faster (+5 BPM)"
+                        >
+                            <font-awesome-icon :icon='["fas", "plus"]' />
+                        </button>
+                    </div>
                 </div>
 
                 <span class="dock-divider" aria-hidden="true"></span>
 
-                <!-- Track & Audio -->
+                <!-- Parts & Audio -->
                 <div class="dock-group">
                     <div class="track-selector selector" ref="trackSelector">
                         <button
                             type="button"
                             class="button dock-btn dock-select"
-                            :class="{ active: showTrackList }"
+                            :class="{ active: showTrackList || hasAnyPartMuted }"
                             @click='showList("track")'
-                            :title='tracks.length > 0 ? tracks[selectedTrack].name : "Select track"'
+                            :title='hasAnyPartMuted ? "Parts & Mixer (some parts/voices muted)" : "Parts, Duet Play-Along & Mixer"'
+                            data-testid="parts-btn"
                         >
                             <font-awesome-icon :icon='["fas", "music"]' class="dock-icon" />
-                            <span class="track-name" v-if="tracks.length > 0">{{ tracks[selectedTrack].name }}</span>
-                            <span class="track-name" v-else>Loading...</span>
+                            <span class="track-name">{{ partsButtonLabel }}</span>
+                            <span v-if="hasAnyPartMuted" class="muted-indicator-dot" title="Part or voice muted"></span>
                             <font-awesome-icon :icon='["fas", "chevron-down"]' class="dock-caret" />
                         </button>
                     </div>
@@ -4022,7 +4544,7 @@ export default defineComponent({
 
                 <span class="dock-divider" aria-hidden="true"></span>
 
-                <!-- Practice Tools & Speed -->
+                <!-- Practice & Rhythm Tools -->
                 <div class="dock-group">
                     <button
                         type="button"
@@ -4046,47 +4568,29 @@ export default defineComponent({
                         <span class="dock-label compact-hide">Count in</span>
                     </button>
 
-                    <button
-                        type="button"
-                        class="dock-btn dock-toggle"
-                        @click="metronome()"
-                        :class='{ active: enableMetronome, disabled: currentAudio !== "synth" }'
-                        :disabled='currentAudio !== "synth"'
-                        title="Metronome (Synth audio only)"
-                    >
-                        <font-awesome-icon :icon='["fas", "wave-square"]' class="dock-icon" />
-                        <span class="dock-label compact-hide">Metronome</span>
-                    </button>
-
-                    <div class="speed-control selector" ref="speedSelector" title="Playback speed (-5% / presets / +5%)">
+                    <div class="metronome-split selector" ref="metronomeSelector">
                         <button
                             type="button"
-                            class="speed-step-btn"
-                            @click="stepSpeed(-5)"
-                            :disabled="speed <= 20"
-                            aria-label="Decrease speed 5%"
-                            title="Slower (-5%)"
+                            class="dock-btn dock-toggle metronome-main-btn"
+                            @click="metronome()"
+                            :class="{ active: enableMetronome || standaloneMetronome }"
+                            :title='enableMetronome ? "Metronome On (click to turn off)" : "Metronome Off (click to turn on)"'
+                            data-testid="metronome-toggle-btn"
                         >
-                            <font-awesome-icon :icon='["fas", "minus"]' />
+                            <font-awesome-icon :icon='["fas", "wave-square"]' class="dock-icon" />
+                            <span class="dock-label compact-hide">Metronome</span>
+                            <span v-if="metronomeSubdivisionBadge" class="metro-sub-badge">{{ metronomeSubdivisionBadge }}</span>
                         </button>
                         <button
                             type="button"
-                            class="button speed-value"
-                            :class="{ active: showSpeedMenu || speed !== 100 }"
-                            @click='showList("speed")'
-                            title="Open speed presets &amp; slider"
+                            class="dock-btn metronome-menu-btn"
+                            :class="{ active: showMetronomeMenu || enableMetronome || standaloneMetronome }"
+                            @click='showList("metronome")'
+                            aria-label="Metronome settings (subdivisions, triplets, sound)"
+                            title="Metronome settings (subdivisions, triplets, accents &amp; standalone click)"
+                            data-testid="metronome-menu-btn"
                         >
-                            {{ speed }}%
-                        </button>
-                        <button
-                            type="button"
-                            class="speed-step-btn"
-                            @click="stepSpeed(5)"
-                            :disabled="speed >= 1000"
-                            aria-label="Increase speed 5%"
-                            title="Faster (+5%)"
-                        >
-                            <font-awesome-icon :icon='["fas", "plus"]' />
+                            <font-awesome-icon :icon='["fas", "chevron-down"]' class="dock-caret" />
                         </button>
                     </div>
                 </div>
@@ -4139,58 +4643,155 @@ export default defineComponent({
                 </div>
             </div>
 
-            <!-- Track List Popover -->
-            <div class="track-list list popover-card" v-if="showTrackList" ref="trackList">
+            <!-- Parts & Play-Along Mixer Popover -->
+            <div class="track-list list popover-card parts-popover" v-if="showTrackList" ref="trackList" data-testid="parts-popover">
                 <div class="list-header">
-                    <span class="list-title">Tracks</span>
-                    <button type="button" class="popover-close" @click="showTrackList = false" aria-label="Close">
-                        <font-awesome-icon :icon='["fas", "xmark"]' />
-                    </button>
+                    <span class="list-title">Parts &amp; Play Along</span>
+                    <div class="d-flex align-items-center gap-2">
+                        <button
+                            type="button"
+                            v-if="tracks.length > 1"
+                            class="reset-offset-btn"
+                            :class="{ active: showAllTracks }"
+                            @click.stop="toggleShowAllTracks()"
+                            title="Show all parts together (Full Score)"
+                        >
+                            <font-awesome-icon :icon='["fas", "eye"]' class="me-1" />
+                            {{ showAllTracks ? "Full Score" : "Show All" }}
+                        </button>
+                        <button type="button" class="popover-close" @click="showTrackList = false" aria-label="Close">
+                            <font-awesome-icon :icon='["fas", "xmark"]' />
+                        </button>
+                    </div>
                 </div>
 
                 <div class="popover-body">
+                    <!-- Quick Duet Play-Along Bar when 2 tracks exist -->
+                    <div class="play-along-bar" v-if="tracks.length === 2">
+                        <div class="play-along-caption">Duet practice (mute your part):</div>
+                        <div class="play-along-chips">
+                            <button
+                                type="button"
+                                class="play-along-chip"
+                                :class="{ active: !muteTrackList[0] && !muteTrackList[1] }"
+                                @click="playAlongDuetMode('both')"
+                            >
+                                Play Both
+                            </button>
+                            <button
+                                type="button"
+                                class="play-along-chip"
+                                :class="{ active: muteTrackList[0] && !muteTrackList[1] }"
+                                @click="playAlongDuetMode('play-0')"
+                                :title="`Mute ${tracks[0].name} so the app plays ${tracks[1].name}`"
+                            >
+                                I'll play 1
+                            </button>
+                            <button
+                                type="button"
+                                class="play-along-chip"
+                                :class="{ active: !muteTrackList[0] && muteTrackList[1] }"
+                                @click="playAlongDuetMode('play-1')"
+                                :title="`Mute ${tracks[1].name} so the app plays ${tracks[0].name}`"
+                            >
+                                I'll play 2
+                            </button>
+                        </div>
+                    </div>
+
                     <div
                         class="track item"
                         v-for="track in tracks"
                         :key="track.id"
-                        :class="{ active: selectedTrack === track.id }"
+                        :class="{ active: showAllTracks || selectedTrack === track.id, muted: muteTrackList[track.id] }"
                     >
-                        <div class="name" @click="changeTrack(track.id)">
-                            <span class="active-dot" v-if="selectedTrack === track.id"></span>
+                        <div class="name" @click="changeTrack(track.id)" title="Click to display this part">
+                            <span class="active-dot" v-if="showAllTracks || selectedTrack === track.id"></span>
                             <span class="track-item-label">{{ track.name }}</span>
                         </div>
                         <div class="track-controls">
                             <button
                                 type="button"
-                                class="mini-pill solo"
-                                @click="toggleSolo(track.id)"
-                                :class="{ active: soloTrackID === track.id }"
-                                title="Solo track"
-                            >
-                                S
-                            </button>
-                            <button
-                                type="button"
                                 class="mini-pill mute"
                                 @click="toggleMute(track.id)"
                                 :class="{ active: muteTrackList[track.id] }"
-                                title="Mute track"
+                                :title='muteTrackList[track.id] ? "Unmute this part" : "Mute this part (so you can play it)"'
                             >
-                                M
+                                <font-awesome-icon :icon='["fas", muteTrackList[track.id] ? "volume-xmark" : "volume-high"]' />
                             </button>
-                            <div class="vol-wrap" title="Track volume (%)">
-                                <input
-                                    type="number"
-                                    class="vol-input"
-                                    min="0"
-                                    max="1000"
-                                    step="5"
-                                    value="100"
-                                    @change="toggleVolume(track.id, $event.target.value)"
-                                    aria-label="Track volume"
-                                />
-                                <span class="vol-unit">%</span>
+                            <button
+                                type="button"
+                                class="mini-pill solo"
+                                v-if="tracks.length > 1"
+                                @click="toggleSolo(track.id)"
+                                :class="{ active: soloTrackID === track.id }"
+                                title="Solo this part"
+                            >
+                                S
+                            </button>
+                            <input
+                                type="range"
+                                class="track-vol-slider"
+                                min="0"
+                                max="150"
+                                step="5"
+                                :value="trackVolumes[track.id] ?? 100"
+                                @input="toggleVolume(track.id, $event.target.value)"
+                                :title="`Part volume: ${trackVolumes[track.id] ?? 100}%`"
+                                aria-label="Part volume"
+                            />
+                        </div>
+                    </div>
+
+                    <!-- Voice Play-Along (Melody vs Bass on polyphonic solo guitar pieces) -->
+                    <div class="voices-section" v-if="voiceCount > 1 && currentAudio === 'synth'">
+                        <div class="voices-header">
+                            <span class="voices-title">Voices (Play Along)</span>
+                            <div class="play-along-chips compact">
+                                <button
+                                    type="button"
+                                    class="play-along-chip"
+                                    :class="{ active: !mutedVoices[0] && !mutedVoices[1] }"
+                                    @click="setVoicePlayAlongMode('all')"
+                                >
+                                    All
+                                </button>
+                                <button
+                                    type="button"
+                                    class="play-along-chip"
+                                    :class="{ active: mutedVoices[0] && !mutedVoices[1] }"
+                                    @click="setVoicePlayAlongMode('mute-melody')"
+                                    title="Mute upper melody so the app plays the bass accompaniment"
+                                >
+                                    Mute Melody
+                                </button>
+                                <button
+                                    type="button"
+                                    class="play-along-chip"
+                                    :class="{ active: !mutedVoices[0] && mutedVoices[1] }"
+                                    @click="setVoicePlayAlongMode('mute-bass')"
+                                    title="Mute lower bass so the app plays the melody"
+                                >
+                                    Mute Bass
+                                </button>
                             </div>
+                        </div>
+                        <div
+                            class="voice-row"
+                            v-for="v in voiceLabels"
+                            :key="v.id"
+                            :class="{ muted: mutedVoices[v.id] }"
+                        >
+                            <span class="voice-name">{{ v.name }}</span>
+                            <button
+                                type="button"
+                                class="mini-pill mute"
+                                :class="{ active: mutedVoices[v.id] }"
+                                @click="toggleVoiceMute(v.id)"
+                                :title='mutedVoices[v.id] ? `Unmute ${v.name}` : `Mute ${v.name}`'
+                            >
+                                <font-awesome-icon :icon='["fas", mutedVoices[v.id] ? "volume-xmark" : "volume-high"]' />
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -4271,19 +4872,19 @@ export default defineComponent({
                 </div>
             </div>
 
-            <!-- Speed Popover -->
-            <div class="speed-menu list popover-card" v-if="showSpeedMenu" ref="speedMenu">
+            <!-- Tempo (BPM) Popover -->
+            <div class="speed-menu tempo-menu list popover-card" v-if="showSpeedMenu" ref="speedMenu" data-testid="tempo-popover">
                 <div class="list-header">
-                    <span class="list-title">Playback Speed</span>
+                    <span class="list-title">Tempo</span>
                     <div class="d-flex align-items-center gap-2">
                         <button
                             type="button"
-                            v-if="speed !== 100"
+                            v-if="isTempoModified"
                             class="reset-offset-btn"
-                            @click.stop="setSpeed(100)"
-                            title="Reset speed to 100%"
+                            @click.stop="resetTempo()"
+                            :title="`Reset to score tempo (${scoreTempo} BPM)`"
                         >
-                            Reset
+                            Reset ({{ scoreTempo }})
                         </button>
                         <button type="button" class="popover-close" @click="showSpeedMenu = false" aria-label="Close">
                             <font-awesome-icon :icon='["fas", "xmark"]' />
@@ -4293,44 +4894,269 @@ export default defineComponent({
 
                 <div class="popover-body">
                     <div class="speed-section">
-                        <div class="speed-slider-row">
+                        <div class="tempo-hero-row">
+                            <div class="tempo-hero-readout">
+                                <span class="tempo-hero-note">♩ =</span>
+                                <input
+                                    type="number"
+                                    class="tempo-hero-input"
+                                    min="20"
+                                    max="300"
+                                    step="1"
+                                    :value="effectiveBpm"
+                                    @change="setBpm($event.target.value)"
+                                    aria-label="Tempo in BPM"
+                                />
+                                <span class="tempo-hero-unit">BPM</span>
+                            </div>
+                            <span class="tempo-pct-pill" :title="`Score marked tempo: ${scoreTempo} BPM`">
+                                {{ Math.round(speed) }}%
+                            </span>
+                        </div>
+
+                        <div class="tempo-step-row">
+                            <button type="button" class="tempo-nudge-btn" @click="stepBpm(-5)" :disabled="effectiveBpm <= 20">−5</button>
+                            <button type="button" class="tempo-nudge-btn" @click="stepBpm(-1)" :disabled="effectiveBpm <= 20">−1</button>
+                            <button
+                                type="button"
+                                class="tempo-tap-btn"
+                                @click="tapTempo()"
+                                title="Tap repeatedly to set tempo by feel"
+                            >
+                                <font-awesome-icon :icon='["fas", "hand-pointer"]' />
+                                <span>Tap</span>
+                            </button>
+                            <button type="button" class="tempo-nudge-btn" @click="stepBpm(1)" :disabled="effectiveBpm >= 300">+1</button>
+                            <button type="button" class="tempo-nudge-btn" @click="stepBpm(5)" :disabled="effectiveBpm >= 300">+5</button>
+                        </div>
+
+                        <div class="speed-slider-row mt-2">
                             <input
                                 type="range"
                                 class="form-range speed-slider"
-                                min="25"
-                                max="150"
-                                step="5"
-                                :value="Math.max(25, Math.min(150, speed))"
-                                @input="setSpeed($event.target.value)"
-                                aria-label="Playback speed slider"
+                                min="20"
+                                :max="tempoSliderMax"
+                                step="1"
+                                :value="Math.max(20, Math.min(tempoSliderMax, effectiveBpm))"
+                                @input="setBpm($event.target.value)"
+                                aria-label="Tempo BPM slider"
                             />
-                            <div class="select-percentage speed-custom-box">
-                                <input
-                                    type="number"
-                                    class="speed-custom-input"
-                                    min="20"
-                                    max="1000"
-                                    step="1"
-                                    v-model.number="speed"
-                                    aria-label="Playback speed percentage"
-                                />
-                                <span class="speed-unit">%</span>
-                            </div>
                         </div>
                     </div>
 
                     <div class="speed-section">
+                        <div class="tempo-sub-label">Practice speed (score: ♩ = {{ scoreTempo }})</div>
                         <div class="speed-presets-grid">
                             <button
                                 type="button"
                                 v-for="p in speedPresets"
                                 :key="p"
-                                class="speed-preset-chip"
-                                :class="{ active: speed === p }"
+                                class="speed-preset-chip tempo-preset-chip"
+                                :class="{ active: Math.abs(speed - p) < 0.8 }"
                                 @click="setSpeed(p)"
                             >
-                                {{ p }}%
+                                <span class="preset-bpm">{{ presetBpm(p) }}</span>
+                                <span class="preset-pct">{{ p }}%</span>
                             </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Metronome Popover -->
+            <div class="metronome-menu list popover-card" v-if="showMetronomeMenu" ref="metronomeMenu" data-testid="metronome-popover">
+                <div class="list-header">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="list-title">Metronome</span>
+                        <span class="meter-pill" title="Current time signature">{{ currentTimeSignatureLabel }}</span>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <button
+                            type="button"
+                            class="metro-standalone-btn"
+                            :class="{ active: standaloneMetronome }"
+                            @click="toggleStandaloneMetronome()"
+                            :title='standaloneMetronome ? "Stop standalone metronome" : "Run metronome on its own (without score audio)"'
+                            data-testid="metronome-standalone-btn"
+                        >
+                            <font-awesome-icon :icon='["fas", standaloneMetronome ? "pause" : "play"]' />
+                            <span>{{ standaloneMetronome ? "Stop" : "Click Only" }}</span>
+                        </button>
+                        <button type="button" class="popover-close" @click="showMetronomeMenu = false" aria-label="Close">
+                            <font-awesome-icon :icon='["fas", "xmark"]' />
+                        </button>
+                    </div>
+                </div>
+
+                <div class="popover-body">
+                    <!-- Visual Beat Pulse Indicator -->
+                    <div class="metro-section metro-beats-row" aria-label="Beat indicator">
+                        <div
+                            class="metro-beat-dot"
+                            v-for="b in currentBeatsPerBar"
+                            :key="b"
+                            :class="{
+                                accent: b === 1 && metronomeAccent,
+                                lit: activeBeatIndex === b - 1 && activeSubIndex === 0,
+                                sublit: activeBeatIndex === b - 1 && activeSubIndex > 0,
+                            }"
+                        >
+                            {{ b }}
+                        </div>
+                    </div>
+
+                    <!-- Sync with playback toggle + BPM quick control -->
+                    <div class="metro-section">
+                        <div class="metro-row">
+                            <span class="metro-label">Click during playback</span>
+                            <button
+                                type="button"
+                                class="toggle-switch"
+                                :class="{ active: enableMetronome }"
+                                @click="metronome()"
+                                role="switch"
+                                :aria-checked="enableMetronome"
+                            >
+                                <span class="toggle-thumb"></span>
+                            </button>
+                        </div>
+
+                        <div class="metro-row mt-2">
+                            <span class="metro-label">Tempo</span>
+                            <div class="metro-bpm-inline">
+                                <button type="button" class="metro-mini-btn" @click="stepBpm(-5)" :disabled="effectiveBpm <= 20">−5</button>
+                                <button type="button" class="metro-mini-btn" @click="stepBpm(-1)" :disabled="effectiveBpm <= 20">−1</button>
+                                <span class="metro-bpm-val">♩ {{ effectiveBpm }}</span>
+                                <button type="button" class="metro-mini-btn" @click="stepBpm(1)" :disabled="effectiveBpm >= 300">+1</button>
+                                <button type="button" class="metro-mini-btn" @click="stepBpm(5)" :disabled="effectiveBpm >= 300">+5</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Subdivisions / Subtones & Triplets -->
+                    <div class="metro-section">
+                        <div class="metro-label mb-1">Subdivision (Subtones)</div>
+                        <div class="metro-sub-grid">
+                            <button
+                                type="button"
+                                class="metro-sub-chip"
+                                :class="{ active: metronomeSubdivision === 1 }"
+                                @click="setMetronomeSubdivision(1)"
+                                title="Quarter notes (1 click per beat)"
+                            >
+                                <span class="sub-glyph">♩</span>
+                                <span class="sub-name">Beat</span>
+                            </button>
+                            <button
+                                type="button"
+                                class="metro-sub-chip"
+                                :class="{ active: metronomeSubdivision === 2 }"
+                                @click="setMetronomeSubdivision(2)"
+                                title="Eighth notes (2 per beat)"
+                            >
+                                <span class="sub-glyph">♫</span>
+                                <span class="sub-name">Eighths</span>
+                            </button>
+                            <button
+                                type="button"
+                                class="metro-sub-chip"
+                                :class="{ active: metronomeSubdivision === 3 }"
+                                @click="setMetronomeSubdivision(3)"
+                                title="Triplets (3 per beat)"
+                                data-testid="metro-sub-triplets"
+                            >
+                                <span class="sub-glyph">♪³</span>
+                                <span class="sub-name">Triplets</span>
+                            </button>
+                            <button
+                                type="button"
+                                class="metro-sub-chip"
+                                :class="{ active: metronomeSubdivision === 4 }"
+                                @click="setMetronomeSubdivision(4)"
+                                title="Sixteenth notes (4 per beat)"
+                            >
+                                <span class="sub-glyph">♬</span>
+                                <span class="sub-name">16ths</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Sound & Accent -->
+                    <div class="metro-section">
+                        <div class="metro-row mb-2">
+                            <span class="metro-label">Sound</span>
+                            <div class="segmented-group compact">
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: metronomeSound === "woodblock" }'
+                                    @click='setMetronomeSound("woodblock")'
+                                >
+                                    Wood
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: metronomeSound === "mechanical" }'
+                                    @click='setMetronomeSound("mechanical")'
+                                >
+                                    Classic
+                                </button>
+                                <button
+                                    type="button"
+                                    class="display-chip"
+                                    :class='{ active: metronomeSound === "soft" }'
+                                    @click='setMetronomeSound("soft")'
+                                >
+                                    Soft
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="metro-row">
+                            <span class="metro-label">Accent Beat 1</span>
+                            <button
+                                type="button"
+                                class="toggle-switch"
+                                :class="{ active: metronomeAccent }"
+                                @click="toggleMetronomeAccent()"
+                                role="switch"
+                                :aria-checked="metronomeAccent"
+                            >
+                                <span class="toggle-thumb"></span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Volume & Subtone Level -->
+                    <div class="metro-section">
+                        <div class="metro-slider-row">
+                            <span class="metro-label">Volume</span>
+                            <input
+                                type="range"
+                                class="form-range metro-slider"
+                                min="0"
+                                max="100"
+                                step="2"
+                                :value="metronomeVolume"
+                                @input="setMetronomeVolume($event.target.value)"
+                                aria-label="Metronome volume"
+                            />
+                            <span class="metro-pct">{{ metronomeVolume }}%</span>
+                        </div>
+                        <div class="metro-slider-row mt-2" v-if="metronomeSubdivision > 1">
+                            <span class="metro-label">Subtones</span>
+                            <input
+                                type="range"
+                                class="form-range metro-slider"
+                                min="15"
+                                max="100"
+                                step="5"
+                                :value="metronomeSubtoneVolume"
+                                @input="setMetronomeSubtoneVolume($event.target.value)"
+                                aria-label="Subtone volume"
+                            />
+                            <span class="metro-pct">{{ metronomeSubtoneVolume }}%</span>
                         </div>
                     </div>
                 </div>
@@ -5543,6 +6369,601 @@ $youtube-height: 200px;
             -webkit-appearance: none;
             margin: 0;
         }
+    }
+
+    .track-vol-slider {
+        width: 66px;
+        height: 14px;
+        margin: 0 2px;
+        accent-color: var(--btn-primary-bg);
+        cursor: pointer;
+    }
+}
+
+.tempo-control {
+    .tempo-value {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        min-width: 56px;
+        padding: 0 7px;
+        justify-content: center;
+    }
+
+    .tempo-note {
+        font-size: 0.92rem;
+        line-height: 1;
+        opacity: 0.85;
+    }
+
+    .tempo-unit {
+        font-size: 0.66rem;
+        font-weight: 600;
+        opacity: 0.72;
+        letter-spacing: 0.02em;
+    }
+}
+
+.muted-indicator-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: var(--warning, #f59e0b);
+    flex-shrink: 0;
+}
+
+.metronome-split {
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+
+    .metronome-main-btn {
+        border-top-right-radius: 0;
+        border-bottom-right-radius: 0;
+        padding-right: 7px;
+    }
+
+    .metronome-menu-btn {
+        border-top-left-radius: 0;
+        border-bottom-left-radius: 0;
+        padding: 0 6px;
+        border-left: 1px solid rgba(255, 255, 255, 0.1);
+        min-width: 22px;
+    }
+
+    .metro-sub-badge {
+        font-size: 0.74rem;
+        line-height: 1;
+        padding: 1px 4px;
+        border-radius: 3px;
+        background-color: rgba(255, 255, 255, 0.16);
+        font-weight: 600;
+    }
+}
+
+.parts-popover {
+    min-width: 288px;
+    max-width: min(340px, calc(100vw - 24px));
+
+    .reset-offset-btn {
+        background-color: var(--bg-subtle);
+        border: 1px solid var(--border-strong);
+        color: var(--text-secondary);
+        border-radius: 4px;
+        font-size: 0.7rem;
+        padding: 2px 7px;
+        cursor: pointer;
+
+        &.active {
+            background-color: var(--btn-primary-bg);
+            border-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
+        }
+    }
+
+    .track.item.muted .track-item-label {
+        opacity: 0.5;
+        text-decoration: line-through;
+    }
+
+    .play-along-bar {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border-subtle);
+        background-color: var(--bg-elevated);
+    }
+
+    .play-along-caption {
+        font-size: 0.7rem;
+        color: var(--text-muted);
+        margin-bottom: 5px;
+    }
+
+    .play-along-chips {
+        display: flex;
+        gap: 4px;
+
+        &.compact {
+            gap: 3px;
+        }
+    }
+
+    .play-along-chip {
+        flex: 1;
+        height: 24px;
+        padding: 0 6px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-app);
+        color: var(--text-secondary);
+        font-size: 0.7rem;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+
+        &:hover {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &.active {
+            background-color: var(--btn-primary-bg);
+            border-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
+            font-weight: 600;
+        }
+    }
+
+    .voices-section {
+        border-top: 1px solid var(--border-subtle);
+        padding: 8px 10px 6px;
+        background-color: var(--bg-elevated);
+    }
+
+    .voices-header {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        margin-bottom: 6px;
+    }
+
+    .voices-title {
+        font-size: 0.7rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--text-muted);
+    }
+
+    .voice-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 4px 2px;
+        font-size: 0.8rem;
+        color: var(--text-primary);
+
+        &.muted .voice-name {
+            opacity: 0.5;
+            text-decoration: line-through;
+        }
+
+        .mini-pill {
+            width: 24px;
+            height: 24px;
+            border-radius: 4px;
+            border: 1px solid var(--border-strong);
+            background-color: var(--bg-subtle);
+            color: var(--text-secondary);
+            font-size: 0.72rem;
+            cursor: pointer;
+
+            &.mute.active {
+                background-color: var(--danger);
+                border-color: var(--danger);
+                color: #fff;
+            }
+        }
+    }
+}
+
+// ============================================================
+// Tempo (BPM) & Metronome Popovers
+// ============================================================
+.tempo-menu {
+    left: 16px;
+    transform: none;
+    min-width: 288px;
+    max-width: min(320px, calc(100vw - 24px));
+
+    .tempo-hero-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 8px;
+    }
+
+    .tempo-hero-readout {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 5px;
+    }
+
+    .tempo-hero-note {
+        font-size: 1.15rem;
+        color: var(--text-secondary);
+    }
+
+    .tempo-hero-input {
+        width: 58px;
+        background-color: var(--bg-app);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        color: var(--text-primary);
+        font-size: 1.15rem;
+        font-weight: 700;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+        padding: 1px 4px;
+        outline: none;
+        -moz-appearance: textfield;
+
+        &::-webkit-outer-spin-button,
+        &::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+    }
+
+    .tempo-hero-unit {
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: var(--text-muted);
+    }
+
+    .tempo-pct-pill {
+        font-size: 0.72rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background-color: var(--bg-subtle);
+        border: 1px solid var(--border-subtle);
+        color: var(--text-secondary);
+    }
+
+    .tempo-step-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1.5fr 1fr 1fr;
+        gap: 4px;
+    }
+
+    .tempo-nudge-btn,
+    .tempo-tap-btn {
+        height: 28px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-app);
+        color: var(--text-secondary);
+        font-size: 0.76rem;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+
+        &:hover:not(:disabled) {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &:disabled {
+            opacity: 0.4;
+            cursor: default;
+        }
+    }
+
+    .tempo-tap-btn {
+        border-color: var(--border-strong);
+        color: var(--text-primary);
+
+        &:active {
+            background-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
+        }
+    }
+
+    .tempo-sub-label {
+        font-size: 0.7rem;
+        color: var(--text-muted);
+        margin-bottom: 6px;
+    }
+
+    .tempo-preset-chip {
+        height: auto;
+        padding: 4px 4px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        line-height: 1.15;
+
+        .preset-bpm {
+            font-size: 0.8rem;
+            font-weight: 600;
+        }
+
+        .preset-pct {
+            font-size: 0.64rem;
+            opacity: 0.72;
+        }
+    }
+}
+
+.metronome-menu {
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 304px;
+    max-width: min(340px, calc(100vw - 24px));
+
+    .meter-pill {
+        font-size: 0.7rem;
+        font-weight: 700;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background-color: var(--bg-app);
+        border: 1px solid var(--border-strong);
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .metro-standalone-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        border: 1px solid var(--border-strong);
+        background-color: var(--bg-subtle);
+        color: var(--text-primary);
+        font-size: 0.7rem;
+        font-weight: 600;
+        cursor: pointer;
+
+        &:hover {
+            background-color: var(--bg-hover);
+        }
+
+        &.active {
+            background-color: var(--btn-primary-bg);
+            border-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
+        }
+    }
+
+    .metro-section {
+        padding: 8px 11px;
+        border-bottom: 1px solid var(--border-subtle);
+
+        &:last-child {
+            border-bottom: none;
+        }
+    }
+
+    .metro-beats-row {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 10px 11px;
+        background-color: var(--bg-elevated);
+    }
+
+    .metro-beat-dot {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        border: 1.5px solid var(--border-strong);
+        background-color: var(--bg-app);
+        color: var(--text-muted);
+        font-size: 0.74rem;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: transform 0.07s ease, background-color 0.07s ease, border-color 0.07s ease;
+
+        &.accent {
+            border-color: var(--btn-primary-bg);
+        }
+
+        &.lit {
+            background-color: var(--btn-primary-bg);
+            border-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
+            transform: scale(1.14);
+        }
+
+        &.sublit {
+            background-color: var(--bg-hover);
+            border-color: var(--btn-primary-bg);
+            color: var(--text-primary);
+            transform: scale(1.04);
+        }
+    }
+
+    .metro-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    .metro-label {
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--text-secondary);
+        white-space: nowrap;
+    }
+
+    .metro-bpm-inline {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+    }
+
+    .metro-mini-btn {
+        height: 22px;
+        padding: 0 5px;
+        border-radius: 3px;
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-app);
+        color: var(--text-secondary);
+        font-size: 0.7rem;
+        font-weight: 600;
+        cursor: pointer;
+
+        &:hover:not(:disabled) {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+    }
+
+    .metro-bpm-val {
+        min-width: 48px;
+        text-align: center;
+        font-size: 0.8rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-primary);
+    }
+
+    .metro-sub-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 4px;
+    }
+
+    .metro-sub-chip {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1px;
+        padding: 5px 3px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-app);
+        color: var(--text-secondary);
+        cursor: pointer;
+
+        .sub-glyph {
+            font-size: 1rem;
+            line-height: 1.1;
+        }
+
+        .sub-name {
+            font-size: 0.65rem;
+            font-weight: 500;
+        }
+
+        &:hover {
+            background-color: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        &.active {
+            background-color: var(--btn-primary-bg);
+            border-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
+            font-weight: 600;
+        }
+    }
+
+    .segmented-group {
+        display: flex;
+        gap: 2px;
+        padding: 2px;
+        background-color: var(--bg-app);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+    }
+
+    .display-chip {
+        background: transparent;
+        color: var(--text-secondary);
+        border: none;
+        border-radius: 3px;
+        padding: 3px 7px;
+        font-size: 0.72rem;
+        font-weight: 500;
+        cursor: pointer;
+
+        &:hover {
+            color: var(--text-primary);
+            background-color: var(--bg-hover);
+        }
+
+        &.active {
+            background-color: var(--btn-primary-bg);
+            color: var(--btn-primary-text);
+            font-weight: 600;
+        }
+    }
+
+    .toggle-switch {
+        position: relative;
+        width: 32px;
+        height: 18px;
+        border-radius: 999px;
+        border: 1px solid var(--border-strong);
+        background-color: var(--bg-subtle);
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+
+        .toggle-thumb {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background-color: var(--text-secondary);
+            transition: transform 0.14s ease, background-color 0.14s ease;
+        }
+
+        &.active {
+            background-color: var(--btn-primary-bg);
+            border-color: var(--btn-primary-bg);
+
+            .toggle-thumb {
+                transform: translateX(14px);
+                background-color: var(--btn-primary-text);
+            }
+        }
+    }
+
+    .metro-slider-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .metro-slider {
+        flex: 1;
+        margin: 0;
+        height: 16px;
+        accent-color: var(--btn-primary-bg);
+    }
+
+    .metro-pct {
+        width: 34px;
+        text-align: right;
+        font-size: 0.72rem;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-muted);
     }
 }
 
