@@ -1150,6 +1150,14 @@ export async function main() {
         return c.html(indexHTML);
     });
 
+    // Cache large static soundfont files so repeat score opens are instant
+    app.use("/*.sf2", async (c, next) => {
+        await next();
+        if (c.res.status === 200) {
+            c.res.headers.set("Cache-Control", "public, max-age=604800");
+        }
+    });
+
     // Serve static files
     // @ts-ignore No idea why ts is complaining here
     app.get(

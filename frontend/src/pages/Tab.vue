@@ -214,8 +214,8 @@ export default defineComponent({
         },
 
         isClassicalNylonTrack() {
-            const track = this.tracks[this.selectedTrack];
-            return track?.playbackInfo?.program === 24;
+            const track = this.tracks.find((t) => t.id === this.selectedTrack) ?? this.tracks[this.selectedTrack];
+            return track?.program === 24;
         },
 
         synthSourceLabel() {
