@@ -505,8 +505,9 @@ export default defineComponent({
                 }
 
                 if (this.enableMetronome) {
-                    metronomeEngine.unlock();
-                    metronomeEngine.startSynced();
+                    const sharedCtx = this.api?.player?.output?.context || null;
+                    metronomeEngine.unlock(sharedCtx);
+                    metronomeEngine.startSynced(sharedCtx);
                 }
 
                 this.startCursorSyncLoop();
@@ -564,10 +565,15 @@ export default defineComponent({
             this.setConfig("enableMetronome", this.enableMetronome);
             if (this.playing) {
                 if (this.enableMetronome) {
-                    metronomeEngine.unlock();
-                    metronomeEngine.startSynced();
+                    const sharedCtx = this.api?.player?.output?.context || null;
+                    metronomeEngine.unlock(sharedCtx);
+                    metronomeEngine.startSynced(sharedCtx);
                     if (this.lastSynthPos) {
-                        this.pushMetronomeSyncAnchor(this.lastSynthPos.tick, this.lastSynthPos.modifiedTempo);
+                        this.pushMetronomeSyncAnchor(
+                            this.lastSynthPos.tick,
+                            this.lastSynthPos.modifiedTempo,
+                            this.lastSynthPos.ctxTime,
+                        );
                     }
                 } else {
                     metronomeEngine.stopSynced();
@@ -869,7 +875,7 @@ export default defineComponent({
         },
 
         metronome() {
-            metronomeEngine.unlock();
+            metronomeEngine.unlock(this.api?.player?.output?.context || null);
             this.enableMetronome = !this.enableMetronome;
         },
 
@@ -1306,7 +1312,11 @@ export default defineComponent({
                         this.saveLastTick(e.currentTick);
                     } else if (this.playing && e.currentTick >= 0) {
                         if (this.enableMetronome && !this.isCountingIn) {
-                            this.pushMetronomeSyncAnchor(e.currentTick, this.lastSynthPos.modifiedTempo);
+                            this.pushMetronomeSyncAnchor(
+                                e.currentTick,
+                                this.lastSynthPos.modifiedTempo,
+                                this.lastSynthPos.ctxTime,
+                            );
                         }
                         if (e.currentTick > 0) {
                             const now = Date.now();
@@ -2736,14 +2746,36 @@ export default defineComponent({
             }
         },
 
-        pushMetronomeSyncAnchor(tick, bpm) {
+        getSynthOutputBufferDelayMs() {
+            if (this.currentAudio !== "synth" || !this.api?.player?.output) {
+                return 0;
+            }
+            const out = this.api.player.output;
+            const ctx = out.context;
+            const sampleRate = ctx?.sampleRate || 44100;
+            if (out._audioNode) {
+                const bufFrames = out._audioNode.bufferSize || 4096;
+                // ScriptProcessor schedules outputBuffer +1 buffer ahead and reports all frames played immediately -> 2*B
+                return 2 * (bufFrames / sampleRate) * 1000;
+            }
+            // AudioWorklet 128-frame render quantum
+            return 2 * (128 / sampleRate) * 1000;
+        },
+
+        pushMetronomeSyncAnchor(tick, bpm, ctxTime = null) {
             const bars = this.getExpandedMasterBars();
             if (!bars.length) return;
+            const sharedCtx = this.currentAudio === "synth" ? this.api?.player?.output?.context || null : null;
+            const synthDelaySec = this.getSynthOutputBufferDelayMs() / 1000;
+            const totalLatencySec = this.getWebAudioLatencyMs() / 1000;
+            const visualDelaySec = Math.max(0, totalLatencySec - synthDelaySec);
             metronomeEngine.updateSyncAnchor({
                 tick,
                 bpm: bpm > 0 ? bpm : this.effectiveBpm,
-                ctxTime: performance.now() / 1000,
-                isAudioCtxTime: false,
+                ctxTime: sharedCtx && ctxTime !== null ? ctxTime : sharedCtx ? sharedCtx.currentTime : performance.now() / 1000,
+                audioContext: sharedCtx,
+                synthDelaySec,
+                visualDelaySec,
                 masterBars: bars,
             });
         },

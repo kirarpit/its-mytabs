@@ -36,8 +36,10 @@ export interface MasterBarTiming {
 export interface SyncAnchor {
     tick: number;
     bpm: number; // effective modified BPM
-    ctxTime: number; // AudioContext.currentTime or performance.now()/1000
-    isAudioCtxTime: boolean;
+    ctxTime: number; // AudioContext.currentTime at the moment `tick` was reported
+    audioContext?: AudioContext | null; // AlphaTab's own AudioContext (shared hardware clock!)
+    synthDelaySec: number; // Pipeline delay from onSamplesPlayed to ctx.destination (e.g. 2*4096/sr in ScriptProcessor)
+    visualDelaySec: number; // Extra OS/DAC output latency for visual beat dot pulse
     masterBars: MasterBarTiming[];
 }
 
@@ -45,8 +47,9 @@ const LOOKAHEAD_SEC = 0.14;
 const SCHEDULER_INTERVAL_MS = 25;
 
 export class MetronomeEngine {
-    private ctx: AudioContext | null = null;
-    private noiseBuffer: AudioBuffer | null = null;
+    private ownedCtx: AudioContext | null = null;
+    private sharedCtx: AudioContext | null = null;
+    private noiseBuffers = new WeakMap<AudioContext, AudioBuffer>();
     private config: MetronomeConfig = {
         sound: "woodblock",
         subdivision: 1,
@@ -94,30 +97,47 @@ export class MetronomeEngine {
         return { ...this.config };
     }
 
-    private ensureContext(): AudioContext | null {
+    private getActiveContext(preferShared: boolean): AudioContext | null {
+        if (preferShared && this.sharedCtx && this.sharedCtx.state !== "closed") {
+            if (this.sharedCtx.state === "suspended") {
+                this.sharedCtx.resume().catch(() => {});
+            }
+            return this.sharedCtx;
+        }
+        return this.ensureOwnedContext();
+    }
+
+    private ensureOwnedContext(): AudioContext | null {
         if (typeof window === "undefined") return null;
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return null;
-        if (!this.ctx || this.ctx.state === "closed") {
-            this.ctx = new AudioCtx();
-            this.noiseBuffer = null;
+        if (!this.ownedCtx || this.ownedCtx.state === "closed") {
+            this.ownedCtx = new AudioCtx();
         }
-        if (this.ctx.state === "suspended") {
-            this.ctx.resume().catch(() => {});
+        if (this.ownedCtx.state === "suspended") {
+            this.ownedCtx.resume().catch(() => {});
         }
-        return this.ctx;
+        return this.ownedCtx;
     }
 
     /**
      * Call inside a user gesture (click/tap) so mobile Safari / Chrome unlock audio.
      */
-    unlock() {
-        this.ensureContext();
+    unlock(sharedCtx?: AudioContext | null) {
+        if (sharedCtx && sharedCtx.state !== "closed") {
+            this.sharedCtx = sharedCtx;
+            if (sharedCtx.state === "suspended") {
+                sharedCtx.resume().catch(() => {});
+            }
+            return;
+        }
+        this.ensureOwnedContext();
     }
 
     private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
-        if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
-            return this.noiseBuffer;
+        const existing = this.noiseBuffers.get(ctx);
+        if (existing && existing.sampleRate === ctx.sampleRate) {
+            return existing;
         }
         const len = Math.floor(ctx.sampleRate * 0.025);
         const buf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -125,7 +145,7 @@ export class MetronomeEngine {
         for (let i = 0; i < len; i++) {
             data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
         }
-        this.noiseBuffer = buf;
+        this.noiseBuffers.set(ctx, buf);
         return buf;
     }
 
@@ -133,9 +153,14 @@ export class MetronomeEngine {
      * Synthesize a single click at exact AudioContext timestamp `when`.
      * kind: 'accent' (beat 1), 'beat' (other main beats), 'sub' (subtone / subdivision)
      */
-    private scheduleClick(when: number, kind: "accent" | "beat" | "sub", pulseEv?: BeatPulseEvent) {
-        const ctx = this.ensureContext();
-        if (!ctx) return;
+    private scheduleClick(
+        ctx: AudioContext,
+        when: number,
+        kind: "accent" | "beat" | "sub",
+        pulseEv?: BeatPulseEvent,
+        visualDelaySec = 0,
+    ) {
+        if (!ctx || ctx.state === "closed") return;
 
         const baseVol = Math.max(0, Math.min(1, this.config.volume));
         if (baseVol <= 0.001) return;
@@ -223,7 +248,7 @@ export class MetronomeEngine {
         }
 
         if (pulseEv && this.onPulse) {
-            const delayMs = Math.max(0, Math.round((t - ctx.currentTime) * 1000));
+            const delayMs = Math.max(0, Math.round((t + visualDelaySec - ctx.currentTime) * 1000));
             const timer = setTimeout(() => {
                 this.pulseTimers = this.pulseTimers.filter((x) => x !== timer);
                 this.onPulse?.(pulseEv);
@@ -243,9 +268,12 @@ export class MetronomeEngine {
     // Score-synced mode (locked to AlphaTab playback ticks)
     // -------------------------------------------------------------------------
 
-    startSynced() {
+    startSynced(sharedCtx?: AudioContext | null) {
         this.stopStandalone();
-        this.ensureContext();
+        if (sharedCtx && sharedCtx.state !== "closed") {
+            this.sharedCtx = sharedCtx;
+        }
+        this.getActiveContext(true);
         this.syncedActive = true;
         this.scheduledTicks.clear();
         if (this.syncTimer === null) {
@@ -281,19 +309,15 @@ export class MetronomeEngine {
         }
         this.lastAnchorTick = anchor.tick;
 
-        // Convert anchor timestamp into our own AudioContext clock
-        const ctx = this.ensureContext();
-        if (ctx) {
-            const nowCtx = ctx.currentTime;
-            // Always pin anchor to our local AudioContext.currentTime at receipt
-            // (playerPositionChanged fires immediately on the tick update)
+        if (anchor.audioContext && anchor.audioContext.state !== "closed") {
+            this.sharedCtx = anchor.audioContext;
+            this.anchor = anchor;
+        } else {
+            const ctx = this.ensureOwnedContext();
             this.anchor = {
                 ...anchor,
-                ctxTime: nowCtx,
-                isAudioCtxTime: true,
+                ctxTime: ctx ? ctx.currentTime : anchor.ctxTime,
             };
-        } else {
-            this.anchor = anchor;
         }
 
         if (this.syncedActive) {
@@ -319,23 +343,26 @@ export class MetronomeEngine {
 
     private scheduleSyncedWindow() {
         if (!this.syncedActive || !this.anchor || !this.anchor.masterBars.length) return;
-        const ctx = this.ctx;
+        const ctx = this.getActiveContext(Boolean(this.anchor.audioContext));
         if (!ctx || ctx.state !== "running") return;
 
-        const { tick: anchorTick, bpm, ctxTime, masterBars } = this.anchor;
+        const { tick: anchorTick, bpm, ctxTime, synthDelaySec, visualDelaySec, masterBars } = this.anchor;
         if (!bpm || bpm <= 0) return;
 
         const now = ctx.currentTime;
         const ticksPerSec = (bpm * 960) / 60;
-        const currentTick = anchorTick + (now - ctxTime) * ticksPerSec;
-        const horizonTick = currentTick + LOOKAHEAD_SEC * ticksPerSec;
+
+        // `anchorTick` will reach ctx.destination at `ctxTime + synthDelaySec`.
+        // Therefore the tick currently hitting ctx.destination at `now` is:
+        const audibleTickNow = anchorTick + (now - (ctxTime + synthDelaySec)) * ticksPerSec;
+        const horizonTick = audibleTickNow + LOOKAHEAD_SEC * ticksPerSec;
 
         if (horizonTick < 0) return;
 
         const sub = this.config.subdivision;
-        let barIdx = this.findMasterBar(masterBars, Math.max(0, currentTick - 40));
+        let barIdx = this.findMasterBar(masterBars, Math.max(0, audibleTickNow - 40));
 
-        // Walk bars covering [currentTick, horizonTick]
+        // Walk bars covering [audibleTickNow, horizonTick]
         while (barIdx < masterBars.length) {
             const bar = masterBars[barIdx];
             if (bar.start > horizonTick) break;
@@ -352,11 +379,11 @@ export class MetronomeEngine {
                 for (let s = 0; s < sub; s++) {
                     const eventTick = Math.round(bar.start + beat * beatTicks + s * subStep);
                     if (eventTick >= barEnd) break;
-                    if (eventTick < currentTick - 15) continue;
+                    if (eventTick < audibleTickNow - 20) continue;
                     if (eventTick > horizonTick) break;
                     if (this.scheduledTicks.has(eventTick)) continue;
 
-                    const when = ctxTime + (eventTick - anchorTick) / ticksPerSec;
+                    const when = ctxTime + synthDelaySec + (eventTick - anchorTick) / ticksPerSec;
                     if (when < now - 0.025) continue;
 
                     this.scheduledTicks.add(eventTick);
@@ -368,11 +395,17 @@ export class MetronomeEngine {
                               ? "accent"
                               : "beat";
 
-                    this.scheduleClick(when, kind, {
-                        beatIndex: beat,
-                        subIndex: s,
-                        beatsPerBar: num,
-                    });
+                    this.scheduleClick(
+                        ctx,
+                        when,
+                        kind,
+                        {
+                            beatIndex: beat,
+                            subIndex: s,
+                            beatsPerBar: num,
+                        },
+                        visualDelaySec,
+                    );
                 }
             }
             barIdx++;
@@ -380,7 +413,7 @@ export class MetronomeEngine {
 
         // Prune old ticks from the dedup set
         if (this.scheduledTicks.size > 128) {
-            const cutoff = currentTick - 960;
+            const cutoff = audibleTickNow - 960;
             for (const t of this.scheduledTicks) {
                 if (t < cutoff) this.scheduledTicks.delete(t);
             }
@@ -397,7 +430,7 @@ export class MetronomeEngine {
 
     startStandalone(bpm: number, beatsPerBar: number) {
         this.stopSynced();
-        const ctx = this.ensureContext();
+        const ctx = this.ensureOwnedContext();
         if (!ctx) return;
 
         this.standaloneBpm = Math.max(20, Math.min(300, bpm || 80));
@@ -429,8 +462,9 @@ export class MetronomeEngine {
     }
 
     private scheduleStandaloneWindow() {
-        if (!this.standaloneActive || !this.ctx) return;
-        const now = this.ctx.currentTime;
+        if (!this.standaloneActive || !this.ownedCtx) return;
+        const ctx = this.ownedCtx;
+        const now = ctx.currentTime;
         const sub = this.config.subdivision;
         const stepDurationSec = 60 / this.standaloneBpm / sub;
         const totalStepsPerBar = this.standaloneBeatsPerBar * sub;
@@ -451,7 +485,7 @@ export class MetronomeEngine {
                       ? "accent"
                       : "beat";
 
-            this.scheduleClick(this.standaloneNextTime, kind, {
+            this.scheduleClick(ctx, this.standaloneNextTime, kind, {
                 beatIndex: beat,
                 subIndex: subIdx,
                 beatsPerBar: this.standaloneBeatsPerBar,
@@ -465,10 +499,11 @@ export class MetronomeEngine {
     destroy() {
         this.stopSynced();
         this.stopStandalone();
-        if (this.ctx && this.ctx.state !== "closed") {
-            this.ctx.close().catch(() => {});
+        this.sharedCtx = null;
+        if (this.ownedCtx && this.ownedCtx.state !== "closed") {
+            this.ownedCtx.close().catch(() => {});
         }
-        this.ctx = null;
+        this.ownedCtx = null;
     }
 }
 
