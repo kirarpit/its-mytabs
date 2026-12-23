@@ -1,7 +1,7 @@
 <script lang="ts">
 import { defineComponent } from "vue";
 import { SettingSchema } from "../zod.ts";
-import { baseURL, checkFetch, generalError, getSetting, successMessage } from "../app.js";
+import { applyAppTheme, baseURL, checkFetch, generalError, getSetting, successMessage } from "../app.js";
 import { authClient, getAuthStatus } from "../auth-client.ts";
 import type { AuthUser } from "../auth-client.ts";
 import { ScrollMode } from "@coderline/alphatab";
@@ -15,7 +15,8 @@ export default defineComponent({
     data() {
         return {
             setting: {
-                scoreColor: "dark",
+                appTheme: "light",
+                scoreColor: "light",
                 noteColor: "rocksmith",
                 cursor: "instant",
                 scoreStyle: "score",
@@ -222,6 +223,7 @@ export default defineComponent({
             handler(newSetting) {
                 const parsedSetting = SettingSchema.parse(newSetting);
                 localStorage.setItem("userSetting", JSON.stringify(parsedSetting));
+                applyAppTheme(parsedSetting.appTheme);
             },
             deep: true,
         },
@@ -344,6 +346,15 @@ export default defineComponent({
 
         <section class="settings-card">
             <div class="card-section-header">Score &amp; Display</div>
+
+            <div class="setting-row">
+                <label for="appTheme" class="setting-label">App Theme</label>
+                <select id="appTheme" class="form-select setting-control" v-model="setting.appTheme">
+                    <option value="light">Light</option>
+                    <option value="system">System</option>
+                    <option value="dark">Dark</option>
+                </select>
+            </div>
 
             <div class="setting-row">
                 <label for="scoreStyle" class="setting-label">Stave Mode</label>

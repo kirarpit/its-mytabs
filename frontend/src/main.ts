@@ -12,6 +12,9 @@ import { i18n } from "./i18n.ts";
 
 // CSS
 import "./styles/main.scss";
+import { applyAppTheme, getSetting } from "./app.ts";
+
+applyAppTheme(getSetting().appTheme);
 
 const app = createApp(App);
 app.use(router);

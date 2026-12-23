@@ -6460,7 +6460,7 @@ $youtube-height: 200px;
         border-top-left-radius: 0;
         border-bottom-left-radius: 0;
         padding: 0 6px;
-        border-left: 1px solid rgba(255, 255, 255, 0.1);
+        border-left: 1px solid var(--border-subtle);
         min-width: 22px;
     }
 
@@ -6469,7 +6469,7 @@ $youtube-height: 200px;
         line-height: 1;
         padding: 1px 4px;
         border-radius: 3px;
-        background-color: rgba(255, 255, 255, 0.16);
+        background-color: var(--bg-active);
         font-weight: 600;
     }
 }

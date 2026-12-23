@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en" data-bs-theme="light">
     <head>
         <meta charset="UTF-8" />
         <link rel="icon" type="image/png" href="/icon.png" />
@@ -8,7 +8,19 @@
         <link rel="manifest" href="/manifest.webmanifest" />
         <link rel="apple-touch-icon" href="/icon-maskable.png" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-        <meta name="theme-color" content="#0e0e10" />
+        <meta name="theme-color" content="#f7f7f8" />
+        <script>
+        try {
+            var s = JSON.parse(localStorage.getItem("userSetting") || "{}");
+            var m = s.appTheme || "light";
+            var resolved = m === "system"
+                ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+                : (m === "dark" ? "dark" : "light");
+            document.documentElement.setAttribute("data-bs-theme", resolved);
+            var tm = document.querySelector('meta[name="theme-color"]');
+            if (tm) tm.setAttribute("content", resolved === "dark" ? "#0e0e10" : "#f7f7f8");
+        } catch (e) {}
+        </script>
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

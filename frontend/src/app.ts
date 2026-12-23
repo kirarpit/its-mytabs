@@ -3,6 +3,40 @@ import { midiProgramCodeList } from "../../backend/common.ts";
 import { notify } from "@kyvg/vue3-notification";
 import { SettingSchema } from "./zod.ts";
 
+let systemThemeMedia: MediaQueryList | null = null;
+let systemThemeListener: ((e: MediaQueryListEvent) => void) | null = null;
+
+export function applyAppTheme(theme: "light" | "dark" | "system" = "light"): "light" | "dark" {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+        return "light";
+    }
+    if (systemThemeMedia && systemThemeListener) {
+        systemThemeMedia.removeEventListener("change", systemThemeListener);
+        systemThemeListener = null;
+    }
+    const resolve = (mode: "light" | "dark" | "system"): "light" | "dark" => {
+        if (mode === "dark" || mode === "light") return mode;
+        return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    };
+    const setDom = (resolved: "light" | "dark") => {
+        document.documentElement.setAttribute("data-bs-theme", resolved);
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) {
+            meta.setAttribute("content", resolved === "dark" ? "#0e0e10" : "#f7f7f8");
+        }
+    };
+    const resolved = resolve(theme);
+    setDom(resolved);
+    if (theme === "system" && window.matchMedia) {
+        systemThemeMedia = window.matchMedia("(prefers-color-scheme: dark)");
+        systemThemeListener = (e: MediaQueryListEvent) => {
+            setDom(e.matches ? "dark" : "light");
+        };
+        systemThemeMedia.addEventListener("change", systemThemeListener);
+    }
+    return resolved;
+}
+
 export function connectSocketIO() {
     const socket = io(baseURL, {
         query: {
