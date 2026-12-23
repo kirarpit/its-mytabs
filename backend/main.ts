@@ -1151,9 +1151,9 @@ export async function main() {
     });
 
     // Cache large static soundfont files so repeat score opens are instant
-    app.use("/*.sf2", async (c, next) => {
+    app.use("*", async (c, next) => {
         await next();
-        if (c.res.status === 200) {
+        if (c.req.path.endsWith(".sf2") && c.res.status === 200) {
             c.res.headers.set("Cache-Control", "public, max-age=604800");
         }
     });

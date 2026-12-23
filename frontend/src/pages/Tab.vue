@@ -1127,7 +1127,7 @@ export default defineComponent({
                         // callback while each sampleRequest returns 4096 samples, so halfBufferCount
                         // must be >= 2 (_bufferCount >= 5) to avoid 46ms sound / 46ms silence chopping.
                         bufferTimeInMilliseconds: 500,
-                        soundFont: "/mytabs-classical.sf2",
+                        soundFont: "/mytabs-classical.sf2?v=2",
                         // Avoid initial scroll jump in scroll mode, which make it unable to see the title
                         scrollMode: ScrollMode.Off,
                         scrollOffsetY: -50,
