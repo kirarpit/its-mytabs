@@ -68,6 +68,8 @@ export default defineComponent({
             currentModifiedTempo: 120,
             cursorSyncRaf: null,
             lastSynthPos: null,
+            synthReady: false,
+            pendingPlayOnReady: false,
             lastRenderedTick: null,
             playStartTick: 0,
             origCursorUpdateTick: null,
@@ -211,9 +213,18 @@ export default defineComponent({
             }
         },
 
+        isClassicalNylonTrack() {
+            const track = this.tracks[this.selectedTrack];
+            return track?.playbackInfo?.program === 24;
+        },
+
+        synthSourceLabel() {
+            return this.isClassicalNylonTrack ? "Nylon Guitar" : "Synth";
+        },
+
         currentAudioLabel() {
             if (this.currentAudio === "synth") {
-                return "Synth";
+                return this.synthSourceLabel;
             } else if (this.currentAudio === "backingTrack") {
                 return "Backing";
             } else if (this.currentAudio.startsWith("youtube-")) {
@@ -738,6 +749,18 @@ export default defineComponent({
             if (!this.api || !this.ready) {
                 return;
             }
+            if (this.currentAudio === "synth" && !this.synthReady && !this.api.isReadyForPlayback) {
+                this.pendingPlayOnReady = !this.pendingPlayOnReady;
+                if (this.pendingPlayOnReady) {
+                    this.keepAudioDeviceAwake();
+                    try {
+                        this.api.player?.output?.activate?.();
+                    } catch {
+                        // ignore
+                    }
+                }
+                return;
+            }
 
             this.playing = !this.playing;
         },
@@ -746,10 +769,21 @@ export default defineComponent({
             if (!this.api || !this.ready) {
                 return;
             }
+            if (this.currentAudio === "synth" && !this.synthReady && !this.api.isReadyForPlayback) {
+                this.pendingPlayOnReady = true;
+                this.keepAudioDeviceAwake();
+                try {
+                    this.api.player?.output?.activate?.();
+                } catch {
+                    // ignore
+                }
+                return;
+            }
             this.playing = true;
         },
 
         pause() {
+            this.pendingPlayOnReady = false;
             if (!this.api || !this.ready) {
                 return;
             }
@@ -1093,7 +1127,7 @@ export default defineComponent({
                         // callback while each sampleRequest returns 4096 samples, so halfBufferCount
                         // must be >= 2 (_bufferCount >= 5) to avoid 46ms sound / 46ms silence chopping.
                         bufferTimeInMilliseconds: 500,
-                        soundFont: "/soundfont/sonivox.sf2",
+                        soundFont: "/mytabs-classical.sf2",
                         // Avoid initial scroll jump in scroll mode, which make it unable to see the title
                         scrollMode: ScrollMode.Off,
                         scrollOffsetY: -50,
@@ -1109,29 +1143,8 @@ export default defineComponent({
                     },
                 });
 
+                this.synthReady = false;
                 this.applyFingeringSettings();
-
-                // Layer real sampled FreePats Spanish Classical Guitar (CC0, Program 24)
-                // on top of Sonivox GM so nylon classical guitar sounds realistic instead of synthy.
-                let classicalGuitarAppended = false;
-                this.api.soundFontLoaded.on(async () => {
-                    if (classicalGuitarAppended || !this.api) return;
-                    classicalGuitarAppended = true;
-                    try {
-                        if (!window.__classicalGuitarSf3Promise) {
-                            window.__classicalGuitarSf3Promise = fetch("/classical-guitar.sf3")
-                                .then((r) => (r.ok ? r.arrayBuffer() : null))
-                                .then((buf) => (buf ? new Uint8Array(buf) : null))
-                                .catch(() => null);
-                        }
-                        const bytes = await window.__classicalGuitarSf3Promise;
-                        if (bytes && bytes.byteLength > 0 && this.api) {
-                            this.api.loadSoundFont(bytes.slice(), true);
-                        }
-                    } catch {
-                        // Fall back silently to base Sonivox soundfont
-                    }
-                });
 
                 // Track live modified tempo + AudioContext timestamp for sample-accurate cursor sync
                 this.api.playerPositionChanged.on((e) => {
@@ -1316,12 +1329,17 @@ export default defineComponent({
                 // this right after a source switch (while the range is saved),
                 // and on a later tick once the re-initialized player settles.
                 this.api.playerReady.on(() => {
+                    this.synthReady = true;
                     this.applyMasterVolume();
                     this.restorePlaybackRange();
                     if (this.savedPlaybackRange) {
                         setTimeout(() => this.seekToHighlightedRangeStart(), 0);
                     } else {
                         this.restoreSavedPosition();
+                    }
+                    if (this.pendingPlayOnReady) {
+                        this.pendingPlayOnReady = false;
+                        this.playing = true;
                     }
                 });
 
@@ -2152,6 +2170,7 @@ export default defineComponent({
         },
 
         async initSynth() {
+            this.synthReady = false;
             this.api.settings.player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
             this.api.updateSettings();
             this.pause();
@@ -3915,11 +3934,11 @@ export default defineComponent({
                         type="button"
                         class="dock-btn dock-play"
                         @click="playPause"
-                        :class="{ active: playing }"
-                        :title='playing ? "Pause (Space)" : "Play (Space)"'
+                        :class="{ active: playing || pendingPlayOnReady }"
+                        :title='playing ? "Pause (Space)" : (pendingPlayOnReady ? "Loading sound..." : "Play (Space)")'
                     >
                         <font-awesome-icon :icon='["fas", playing ? "pause" : "play"]' />
-                        <span class="dock-label">{{ playing ? "Pause" : "Play" }}</span>
+                        <span class="dock-label">{{ playing ? "Pause" : (pendingPlayOnReady ? "Loading..." : "Play") }}</span>
                     </button>
 
                     <button
@@ -4190,7 +4209,7 @@ export default defineComponent({
                     <div class="audio item" @click="audioSynth" :class='{ active: currentAudio === "synth" }'>
                         <div class="name">
                             <span class="active-dot" v-if='currentAudio === "synth"'></span>
-                            Synth
+                            {{ synthSourceLabel }}
                         </div>
                     </div>
 
