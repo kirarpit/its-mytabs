@@ -27,10 +27,69 @@ import { SettingSchema } from "../zod.ts";
 const alphaTab = await import("@coderline/alphatab");
 const { FingeringMode, LayoutMode, NotationElement, PlayerOutputMode, ScrollMode, StaveProfile } = alphaTab;
 
+function isGuitarProgram(program) {
+    return typeof program === "number" && program >= 24 && program <= 31;
+}
+
+function getHarmonicChannelForTrack(trackIndex) {
+    return 11 + (trackIndex % 4);
+}
+
+function scoreHasHarmonics(score) {
+    if (!score?.tracks) return false;
+    for (const track of score.tracks) {
+        if (track.isPercussion || !isGuitarProgram(track.playbackInfo?.program)) continue;
+        for (const staff of track.staves || []) {
+            for (const bar of staff.bars || []) {
+                for (const voice of bar.voices || []) {
+                    for (const beat of voice.beats || []) {
+                        for (const note of beat.notes || []) {
+                            if (note.isHarmonic) return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
 class VoiceFilterMidiGenerator extends alphaTab.midi.MidiFileGenerator {
     constructor(score, settings, handler, mutedVoices) {
         super(score, settings, handler);
         this.mutedVoices = mutedVoices;
+        this.harmonicTracks = new Set();
+        for (const track of score?.tracks || []) {
+            if (!track.isPercussion && isGuitarProgram(track.playbackInfo?.program)) {
+                this.harmonicTracks.add(track.index);
+            }
+        }
+    }
+
+    _generateTrack(track) {
+        super._generateTrack(track);
+        if (this.harmonicTracks.has(track.index)) {
+            const hCh = getHarmonicChannelForTrack(track.index);
+            this._handler.addProgramChange(track.index, 0, hCh, 31);
+            const vol = Math.min(127, Math.round((track.playbackInfo?.volume ?? 15) * 8));
+            this._handler.addControlChange(track.index, 0, hCh, 7, vol);
+            const pan = Math.min(127, Math.max(0, Math.round((track.playbackInfo?.balance ?? 8) * 8)));
+            this._handler.addControlChange(track.index, 0, hCh, 10, pan);
+        }
+    }
+
+    _determineChannel(track, note) {
+        if (this.harmonicTracks.has(track.index)) {
+            if (note.isHarmonic) {
+                return getHarmonicChannelForTrack(track.index);
+            }
+            let cur = note;
+            while (cur.isTieDestination && cur.tieOrigin) {
+                cur = cur.tieOrigin;
+                if (cur.isHarmonic) return getHarmonicChannelForTrack(track.index);
+            }
+        }
+        return super._determineChannel(track, note);
     }
 
     _generateVoice(voice, barStartTick, track, bar, channel) {
@@ -1265,7 +1324,7 @@ export default defineComponent({
                         // callback while each sampleRequest returns 4096 samples, so halfBufferCount
                         // must be >= 2 (_bufferCount >= 5) to avoid 46ms sound / 46ms silence chopping.
                         bufferTimeInMilliseconds: 500,
-                        soundFont: "/mytabs-classical.sf2?v=3",
+                        soundFont: "/mytabs-classical.sf2?v=4",
                         // Avoid initial scroll jump in scroll mode, which make it unable to see the title
                         scrollMode: ScrollMode.Off,
                         scrollOffsetY: -50,
@@ -1492,6 +1551,25 @@ export default defineComponent({
                     if (this.pendingPlayOnReady) {
                         this.pendingPlayOnReady = false;
                         this.playing = true;
+                    }
+                });
+
+                // Automatically route guitar harmonics ({nh}/{ah}/{ph}/{th}/{sh}) to our
+                // dedicated calibrated Nylon Harmonics preset (Program 31) when a score has harmonics.
+                this._appliedHarmonicMidiForScore = null;
+                this.api.midiLoaded.on(() => {
+                    if (
+                        !this.api ||
+                        !this.api.score ||
+                        !this.api.player ||
+                        this.currentAudio !== "synth" ||
+                        this._isApplyingCustomMidi
+                    ) {
+                        return;
+                    }
+                    if (this._appliedHarmonicMidiForScore !== this.api.score && scoreHasHarmonics(this.api.score)) {
+                        this._appliedHarmonicMidiForScore = this.api.score;
+                        this.applyVoiceMutes();
                     }
                 });
 
@@ -2439,6 +2517,21 @@ export default defineComponent({
                 this.api.changeTrackMute([tracks[1]], true);
                 this.muteTrackList = { 1: true };
             }
+            this.syncHarmonicChannelStates();
+        },
+
+        syncHarmonicChannelStates() {
+            if (!this.api?.score?.tracks || !this.api?.player) return;
+            for (const track of this.api.score.tracks) {
+                if (track.isPercussion || !isGuitarProgram(track.playbackInfo?.program)) continue;
+                const hCh = getHarmonicChannelForTrack(track.index);
+                const muted = Boolean(this.muteTrackList[track.index]);
+                this.api.player.setChannelMute?.(hCh, muted);
+                const vol = this.trackVolumes[track.index];
+                if (typeof vol === "number") {
+                    this.api.player.setChannelVolume?.(hCh, vol / 100);
+                }
+            }
         },
 
         updateVoiceCount() {
@@ -2502,14 +2595,21 @@ export default defineComponent({
                 this.api.pause();
             }
 
-            if (mutedSet.size === 0) {
+            if (mutedSet.size === 0 && !scoreHasHarmonics(this.api.score)) {
                 this.api.loadMidiForScore();
             } else {
-                const midiFile = new alphaTab.midi.MidiFile();
-                const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile);
-                const gen = new VoiceFilterMidiGenerator(this.api.score, this.api.settings, handler, mutedSet);
-                gen.generate();
-                this.api.player.loadMidiFile(midiFile);
+                this._isApplyingCustomMidi = true;
+                try {
+                    const midiFile = new alphaTab.midi.MidiFile();
+                    const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile);
+                    const gen = new VoiceFilterMidiGenerator(this.api.score, this.api.settings, handler, mutedSet);
+                    gen.generate();
+                    this.api.player.loadMidiFile(midiFile);
+                } finally {
+                    setTimeout(() => {
+                        this._isApplyingCustomMidi = false;
+                    }, 120);
+                }
             }
 
             // Re-apply track mutes/volumes and restore tick/range after MIDI reloads
@@ -2523,6 +2623,7 @@ export default defineComponent({
                         this.api.changeTrackVolume([track], vol / 100);
                     }
                 }
+                this.syncHarmonicChannelStates();
                 if (savedRange) {
                     this.api.playbackRange = savedRange;
                 }
@@ -3809,6 +3910,7 @@ export default defineComponent({
 
                 this.soloTrackID = trackID;
             }
+            this.syncHarmonicChannelStates();
         },
 
         toggleMute(trackID) {
@@ -3821,6 +3923,7 @@ export default defineComponent({
             this.api.changeTrackMute([
                 this.api.score.tracks[trackID],
             ], mute);
+            this.syncHarmonicChannelStates();
         },
 
         toggleVolume(trackID, volume) {
@@ -3833,6 +3936,7 @@ export default defineComponent({
             if (track) {
                 this.api.changeTrackVolume([track], pct / 100);
             }
+            this.syncHarmonicChannelStates();
         },
 
         edit() {
