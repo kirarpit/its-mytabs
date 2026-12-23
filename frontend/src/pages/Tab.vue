@@ -1111,6 +1111,28 @@ export default defineComponent({
 
                 this.applyFingeringSettings();
 
+                // Layer real sampled FreePats Spanish Classical Guitar (CC0, Program 24)
+                // on top of Sonivox GM so nylon classical guitar sounds realistic instead of synthy.
+                let classicalGuitarAppended = false;
+                this.api.soundFontLoaded.on(async () => {
+                    if (classicalGuitarAppended || !this.api) return;
+                    classicalGuitarAppended = true;
+                    try {
+                        if (!window.__classicalGuitarSf3Promise) {
+                            window.__classicalGuitarSf3Promise = fetch("/classical-guitar.sf3")
+                                .then((r) => (r.ok ? r.arrayBuffer() : null))
+                                .then((buf) => (buf ? new Uint8Array(buf) : null))
+                                .catch(() => null);
+                        }
+                        const bytes = await window.__classicalGuitarSf3Promise;
+                        if (bytes && bytes.byteLength > 0 && this.api) {
+                            this.api.loadSoundFont(bytes.slice(), true);
+                        }
+                    } catch {
+                        // Fall back silently to base Sonivox soundfont
+                    }
+                });
+
                 // Track live modified tempo + AudioContext timestamp for sample-accurate cursor sync
                 this.api.playerPositionChanged.on((e) => {
                     if (!e) {
