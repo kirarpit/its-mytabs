@@ -257,6 +257,26 @@ export class MetronomeEngine {
         }
     }
 
+    /**
+     * Play a single immediate count-in click using the active metronome timbre,
+     * sharing AlphaTab's unlocked AudioContext when available.
+     */
+    playCountInBeat(beatIndex: number, totalBeats: number, sharedCtx?: AudioContext | null) {
+        if (sharedCtx) {
+            this.sharedCtx = sharedCtx;
+        }
+        const ctx = this.getActiveContext(true);
+        if (!ctx) return;
+        const kind: "accent" | "beat" = beatIndex === 0 ? "accent" : "beat";
+        this.scheduleClick(
+            ctx,
+            ctx.currentTime + 0.004,
+            kind,
+            { beatIndex, subIndex: 0, beatsPerBar: totalBeats },
+            0,
+        );
+    }
+
     private clearPulseTimers() {
         for (const t of this.pulseTimers) {
             clearTimeout(t);

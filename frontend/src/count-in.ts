@@ -16,6 +16,8 @@ export interface CountInOptions {
     beats: number;
     /** Called once the count-in finished and playback should start */
     onFinished: () => void;
+    /** Optional custom beat sound/pulse handler (overrides default Foley ping) */
+    onBeat?: (beatIndex: number, totalBeats: number) => void;
 }
 
 type PlayFn = (beatIndex: number, totalBeats: number) => void;
@@ -65,7 +67,11 @@ class CountIn {
             this.beatTimers.push(
                 setTimeout(() => {
                     try {
-                        this.playFn(i, options.beats);
+                        if (options.onBeat) {
+                            options.onBeat(i, options.beats);
+                        } else {
+                            this.playFn(i, options.beats);
+                        }
                     } catch {
                         // audio errors must not break the count-in timing
                     }

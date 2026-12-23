@@ -558,11 +558,23 @@ export default defineComponent({
                 this.api.settings.player.scrollMode = this.scrollMode;
                 this.api.updateSettings();
 
-                // Always keep alphaTab's built-in metronome muted; our Web Audio metronome handles subdivisions & accents
+                // Always keep alphaTab's built-in metronome and native count-in disabled;
+                // our Web Audio metronome & count-in avoid AlphaTab 1.8.4's _notPlayedSamples deadlock.
                 this.api.metronomeVolume = 0;
+                this.api.countInVolume = 0;
 
-                // alphaTab only supports count-in natively for the synthesizer player.
-                // For external audio sources, play a custom Web Audio count-in first.
+                // Unlock AlphaTab's WebAudio output synchronously on the user gesture
+                // so delayed playback after count-in is never blocked by autoplay policy.
+                try {
+                    this.api.player?.output?.activate?.();
+                } catch {
+                    // ignore
+                }
+                const out = this.api.player?.output;
+                if (out && typeof out._requestedBufferCount === "number" && out._requestedBufferCount > 0) {
+                    out._requestedBufferCount = 0;
+                }
+
                 if (this.enableCountIn && this.needsCustomCountIn()) {
                     this.startExternalCountIn();
                 } else {
@@ -578,16 +590,19 @@ export default defineComponent({
                 this.startCursorSyncLoop();
                 requestWakeLock();
             } else {
+                const savedTick = this.api?.tickPosition ?? 0;
                 this.stopCursorSyncLoop();
                 metronomeEngine.stopSynced();
                 this.activeBeatIndex = -1;
                 countIn.cancel();
                 this.isCountingIn = false;
-                this.api.pause();
-                releaseWakeLock();
-                if (this.api?.tickPosition !== undefined) {
-                    this.saveLastTick(this.api.tickPosition);
+                if (this.currentAudio === "synth") {
+                    this.resetSynthToTick(savedTick);
+                } else {
+                    this.api.pause();
                 }
+                releaseWakeLock();
+                this.saveLastTick(savedTick);
             }
 
             // Hide the cursor when playing
@@ -994,23 +1009,75 @@ export default defineComponent({
         },
 
         /**
-         * Start (or restart) playback.
+         * Cleanly stop AlphaSynth and position it at `targetTick`.
+         *
+         * AlphaTab 1.8.4's `pause()` discards buffered WebAudio samples without
+         * resetting `_notPlayedSamples` (and triggers `_onPlayerStateChanged`
+         * which can yank `tickPosition` back to the stale beat). That causes
+         * `checkForFinish()` to deadlock at `playbackRange.endTick` or count-in end.
+         * Calling `stop()` resets `_notPlayedSamples = 0`, sequencer state, and
+         * emits `stopped: true`, keeping seeks and restarts deadlock-free.
+         */
+        resetSynthToTick(targetTick) {
+            if (!this.api) {
+                return;
+            }
+            this.api.stop();
+            const out = this.api.player?.output;
+            if (out && typeof out._requestedBufferCount === "number") {
+                out._requestedBufferCount = 0;
+            }
+            this.lastSynthPos = null;
+            this.lastRenderedTick = null;
+            this.playStartTick = targetTick;
+            metronomeEngine.resetSyncHistory();
+            this.api.tickPosition = targetTick;
+        },
+
+        /**
+         * Start (or restart) playback, optionally seeking to `targetTick`.
          *
          * The `playing` watcher only reacts to state changes, so restarting while
-         * already playing (e.g. the "Restart" button) would never re-run the
-         * count-in. When count-in is enabled, stop first and count in again.
+         * already playing (e.g. the "Restart" button, loop+count-in, or beat click)
+         * resets the synth cleanly and launches playback (or count-in) directly.
          */
-        startPlayback() {
-            if (this.playing && this.enableCountIn) {
-                this.api.pause();
+        startPlayback(targetTick = null) {
+            if (!this.api || !this.ready) {
+                return;
+            }
 
-                if (this.needsCustomCountIn()) {
+            const seekTick = targetTick !== null ? targetTick : (this.api.tickPosition ?? 0);
+
+            if (this.playing) {
+                countIn.cancel();
+                this.isCountingIn = false;
+
+                if (this.currentAudio === "synth") {
+                    this.resetSynthToTick(seekTick);
+                } else {
+                    this.api.pause();
+                    if (targetTick !== null) {
+                        this.api.tickPosition = seekTick;
+                    }
+                }
+
+                try {
+                    this.api.player?.output?.activate?.();
+                } catch {
+                    // ignore
+                }
+
+                if (this.enableCountIn && this.needsCustomCountIn()) {
                     this.startExternalCountIn();
                 } else {
-                    // alphaTab runs its native count-in when play() is called from a paused state
                     this.api.play();
                 }
+
+                this.startCursorSyncLoop();
             } else {
+                if (targetTick !== null) {
+                    this.api.tickPosition = seekTick;
+                }
                 this.play();
             }
         },
@@ -1029,8 +1096,7 @@ export default defineComponent({
                 return false;
             }
 
-            this.api.tickPosition = playbackRange.startTick;
-            this.startPlayback();
+            this.startPlayback(playbackRange.startTick);
             return true;
         },
 
@@ -1093,29 +1159,25 @@ export default defineComponent({
         },
 
         /**
-         * Whether the current audio source needs our custom Web Audio count-in.
-         * alphaTab only implements count-in natively for the synthesizer player,
-         * for external media the count-in is silent and playback starts instantly.
+         * Whether the current audio source uses our custom Web Audio count-in.
+         * We use our own cancellable Web Audio count-in for ALL playable sources
+         * (including synth) because alphaTab 1.8.4's native count-in can deadlock
+         * on stale `_notPlayedSamples` across pause/restart/loop boundaries.
          * @returns {boolean}
          */
         needsCustomCountIn() {
-            return (
-                this.currentAudio.startsWith("audio-") ||
-                this.currentAudio.startsWith("youtube-") ||
-                this.currentAudio === "backingTrack"
-            );
+            return this.currentAudio !== "none";
         },
 
         /**
-         * Apply the alphaTab count-in volume according to the current settings.
-         * Native count-in is only enabled on the synthesizer player, so external
-         * media doesn't trigger alphaTab's silent count-in.
+         * Always disable alphaTab's native count-in so our custom Web Audio
+         * count-in handles all sources consistently without worker deadlocks.
          */
         applyCountInVolume() {
             if (!this.api) {
                 return;
             }
-            this.api.countInVolume = this.enableCountIn && this.currentAudio === "synth" ? 1 : 0;
+            this.api.countInVolume = 0;
         },
 
         /**
@@ -1128,40 +1190,52 @@ export default defineComponent({
             const tick = this.api.tickPosition ?? 0;
 
             let bar = masterBars[0];
+            let bpm = this.scoreTempo || this.currentBaseTempo || 120;
             for (const masterBar of masterBars) {
                 if (masterBar.start <= tick) {
                     bar = masterBar;
+                    if (masterBar.tempoAutomations && masterBar.tempoAutomations.length > 0) {
+                        const lastTempo = masterBar.tempoAutomations[masterBar.tempoAutomations.length - 1];
+                        if (lastTempo && lastTempo.value > 0) {
+                            bpm = lastTempo.value;
+                        }
+                    }
                 } else {
                     break;
                 }
             }
 
-            let bpm = 120;
-            if (bar.tempoAutomations && bar.tempoAutomations.length > 0 && bar.tempoAutomations[0].value) {
-                bpm = bar.tempoAutomations[0].value;
-            }
-
             const beats = bar.timeSignatureNumerator ?? 4;
+            const denom = bar.timeSignatureDenominator ?? 4;
             const playbackSpeed = this.api.playbackSpeed ?? 1;
-            return { bpm: bpm * playbackSpeed, beats };
+            const beatBpm = bpm * (denom / 4) * playbackSpeed;
+            return { bpm: Math.max(10, beatBpm), beats };
         },
 
         /**
          * Play a count-in (one bar of metronome beats) via the Web Audio API,
-         * then start the actual playback. Used for external audio sources where
-         * alphaTab does not support count-in.
+         * then start the actual playback cleanly.
          */
         startExternalCountIn() {
             countIn.cancel();
             this.isCountingIn = true;
 
+            const sharedCtx = this.api?.player?.output?.context || null;
+            metronomeEngine.unlock(sharedCtx);
+
             const { bpm, beats } = this.getCountInInfo();
             countIn.start({
                 bpm,
                 beats,
+                onBeat: (beatIndex, totalBeats) => {
+                    metronomeEngine.playCountInBeat(beatIndex, totalBeats, this.api?.player?.output?.context || null);
+                },
                 onFinished: () => {
                     this.isCountingIn = false;
-                    if (this.playing) {
+                    if (this.playing && this.api) {
+                        this.lastSynthPos = null;
+                        this.lastRenderedTick = null;
+                        metronomeEngine.resetSyncHistory();
                         this.api.play();
                     }
                 },
@@ -1608,7 +1682,7 @@ export default defineComponent({
                     }
 
                     if (this.playing && this.enableCountIn) {
-                        this.startPlayback();
+                        this.startPlayback(typeof clickedTick === "number" && clickedTick >= 0 ? clickedTick : null);
                     }
                 });
 
@@ -1731,14 +1805,20 @@ export default defineComponent({
                     if (!this.isLooping) {
                         this.playing = false;
                         this.saveLastTick(0, true);
-                    } else if (this.enableCountIn) {
-                        // Looping a highlighted range wraps back to its start and
-                        // keeps playing; count in again before the next iteration.
+                    } else {
                         const range = this.api.playbackRange;
-                        if (range) {
-                            this.api.tickPosition = range.startTick;
+                        const startTick = range ? range.startTick : 0;
+                        if (this.enableCountIn) {
+                            // Looping a highlighted range wraps back to its start and
+                            // counts in cleanly before the next iteration.
+                            this.startPlayback(startTick);
+                        } else {
+                            // Seamless loop: AlphaTab wraps back to startTick automatically;
+                            // reset local cursor and metronome sync anchors.
+                            this.lastRenderedTick = null;
+                            this.playStartTick = startTick;
+                            metronomeEngine.resetSyncHistory();
                         }
-                        this.startPlayback();
                     }
                 });
             });
