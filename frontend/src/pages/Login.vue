@@ -41,6 +41,11 @@ export default defineComponent({
                     type: "error",
                 });
             } else {
+                // Clear any legacy guest cookie so only the private account session is active
+                fetch(baseURL + "/api/guest/logout", {
+                    method: "POST",
+                    credentials: "include",
+                }).catch(() => {});
                 this.$router.push("/");
                 notify({
                     title: "Logged in successfully",
@@ -59,7 +64,7 @@ export default defineComponent({
             <div class="auth-header">
                 <Logo />
                 <h1 class="auth-title">Welcome back</h1>
-                <p class="auth-subtitle">Sign in to access your tab library</p>
+                <p class="auth-subtitle">Sign in to your private score library</p>
             </div>
 
             <form @submit.prevent="submit" class="auth-form">
@@ -70,7 +75,7 @@ export default defineComponent({
                         v-model="email"
                         type="email"
                         class="form-control"
-                        :placeholder='$t("Username")'
+                        placeholder="you@example.com"
                         autocomplete="email"
                         required
                     />

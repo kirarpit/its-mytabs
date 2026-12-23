@@ -4,9 +4,11 @@ import * as fs from "@std/fs";
 import {
     auth,
     buildGuestCookie,
+    createUserAccount,
     getGuestSlugEntries,
     getOptionalActor,
     isFinishSetup,
+    listAllUsers,
     requireActor,
     requireTabAccess,
     resolveGuestToken,
@@ -174,12 +176,18 @@ export async function main() {
     });
 
     // Short human-typable guest slugs (configured via MYTABS_GUEST_SLUGS, e.g. "try:teacher")
-    for (const entry of getGuestSlugEntries()) {
+    const guestSlugs = getGuestSlugEntries();
+    for (const entry of guestSlugs) {
         app.get(`/${entry.slug}`, (c) => issueGuestRedirect(c, entry.token));
         app.get(`/${entry.slug}/`, (c) => issueGuestRedirect(c, entry.token));
     }
+    // If /try is no longer configured as an open guest slug, redirect old bookmarks cleanly to /login
+    if (!guestSlugs.some((e) => e.slug === "try")) {
+        app.get("/try", (c) => c.redirect("/login", 302));
+        app.get("/try/", (c) => c.redirect("/login", 302));
+    }
 
-    // Current auth actor (owner or guest)
+    // Current auth actor (owner, user, or guest)
     app.get("/api/whoami", async (c) => {
         try {
             const actor = await getOptionalActor(c);
@@ -188,6 +196,73 @@ export async function main() {
                 loggedIn: !!actor,
                 role: actor?.role || null,
                 actorId: actor?.id || null,
+                user: actor?.user || null,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Admin (primary owner only): list and create private user accounts
+    app.get("/api/admin/users", async (c) => {
+        try {
+            const actor = await requireActor(c);
+            if (actor.role !== "owner") {
+                return c.json({ ok: false, msg: "Forbidden" }, 403);
+            }
+            return c.json({
+                ok: true,
+                users: listAllUsers(),
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    app.post("/api/admin/users", async (c) => {
+        try {
+            const actor = await requireActor(c);
+            if (actor.role !== "owner") {
+                return c.json({ ok: false, msg: "Forbidden" }, 403);
+            }
+            const body = SignUpSchema.parse(await c.req.json());
+            const created = await createUserAccount({
+                name: body.name,
+                email: body.email,
+                password: body.password,
+            });
+            return c.json({
+                ok: true,
+                user: {
+                    id: created.user.id,
+                    name: created.user.name,
+                    email: created.user.email,
+                    actorId: `user:${created.user.id}`,
+                },
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    // Worker-secret-authenticated user provisioning (for local host admin ops)
+    app.post("/api/worker/create-user", async (c) => {
+        try {
+            verifyWorkerSecret(c);
+            const body = SignUpSchema.parse(await c.req.json());
+            const created = await createUserAccount({
+                name: body.name,
+                email: body.email,
+                password: body.password,
+            });
+            return c.json({
+                ok: true,
+                user: {
+                    id: created.user.id,
+                    name: created.user.name,
+                    email: created.user.email,
+                    actorId: `user:${created.user.id}`,
+                },
             });
         } catch (e) {
             return generalError(c, e);

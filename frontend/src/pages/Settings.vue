@@ -2,6 +2,8 @@
 import { defineComponent } from "vue";
 import { SettingSchema } from "../zod.ts";
 import { baseURL, checkFetch, generalError, getSetting, successMessage } from "../app.js";
+import { authClient, getAuthStatus } from "../auth-client.ts";
+import type { AuthUser } from "../auth-client.ts";
 import { ScrollMode } from "@coderline/alphatab";
 
 export default defineComponent({
@@ -33,10 +35,30 @@ export default defineComponent({
                 visualSyncOffsetMs: 0,
             },
             isProcessing: false,
+            authRole: null as "owner" | "user" | "guest" | null,
+            authUser: null as AuthUser | null,
+            currentPassword: "",
+            newPassword: "",
+            confirmPassword: "",
+            changingPassword: false,
+            passwordError: "",
+            passwordSuccess: "",
+            adminUsers: [] as Array<{ id: string; name: string; email: string; role: string }>,
+            newUserName: "",
+            newUserEmail: "",
+            newUserPassword: "",
+            creatingUser: false,
+            createUserError: "",
         };
     },
-    mounted() {
+    async mounted() {
         this.setting = getSetting();
+        const status = await getAuthStatus();
+        this.authRole = status.role;
+        this.authUser = status.user;
+        if (this.authRole === "owner") {
+            await this.loadAdminUsers();
+        }
     },
     methods: {
         async loadFromServer() {
@@ -107,6 +129,93 @@ export default defineComponent({
                 generalError(e);
             }
         },
+
+        async changePassword() {
+            this.passwordError = "";
+            this.passwordSuccess = "";
+
+            if (this.newPassword.length < 8) {
+                this.passwordError = "New password must be at least 8 characters.";
+                return;
+            }
+            if (this.newPassword !== this.confirmPassword) {
+                this.passwordError = "New passwords do not match.";
+                return;
+            }
+
+            this.changingPassword = true;
+            try {
+                const { error } = await authClient.changePassword({
+                    currentPassword: this.currentPassword,
+                    newPassword: this.newPassword,
+                    revokeOtherSessions: true,
+                });
+                if (error) {
+                    this.passwordError = error.message || "Failed to change password.";
+                } else {
+                    this.currentPassword = "";
+                    this.newPassword = "";
+                    this.confirmPassword = "";
+                    this.passwordSuccess = "Password updated successfully.";
+                    successMessage("Password updated successfully");
+                }
+            } catch (e) {
+                this.passwordError = e instanceof Error ? e.message : "Failed to change password.";
+            } finally {
+                this.changingPassword = false;
+            }
+        },
+
+        async loadAdminUsers() {
+            try {
+                const res = await fetch(baseURL + "/api/admin/users", {
+                    credentials: "include",
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.ok && Array.isArray(data.users)) {
+                        this.adminUsers = data.users;
+                    }
+                }
+            } catch {
+                // ignore
+            }
+        },
+
+        async createUser() {
+            this.createUserError = "";
+            if (!this.newUserName.trim() || !this.newUserEmail.trim() || this.newUserPassword.length < 8) {
+                this.createUserError = "Provide name, valid email, and a password of at least 8 characters.";
+                return;
+            }
+            this.creatingUser = true;
+            try {
+                const res = await fetch(baseURL + "/api/admin/users", {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        name: this.newUserName.trim(),
+                        email: this.newUserEmail.trim(),
+                        password: this.newUserPassword,
+                    }),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    this.createUserError = data.msg || data.error || "Failed to create account.";
+                } else {
+                    this.newUserName = "";
+                    this.newUserEmail = "";
+                    this.newUserPassword = "";
+                    successMessage(`Created account for ${data.user.email}`);
+                    await this.loadAdminUsers();
+                }
+            } catch (e) {
+                this.createUserError = e instanceof Error ? e.message : "Failed to create account.";
+            } finally {
+                this.creatingUser = false;
+            }
+        },
     },
     watch: {
         setting: {
@@ -123,6 +232,115 @@ export default defineComponent({
 <template>
     <div class="settings-page">
         <h1 class="page-title">Settings</h1>
+
+        <!-- Account & Change Password (for any signed-in user) -->
+        <section class="settings-card" v-if='authUser && (authRole === "owner" || authRole === "user")' data-testid="account-card">
+            <div class="card-section-header">Account &amp; Security</div>
+
+            <div class="setting-row">
+                <span class="setting-label">Signed in as</span>
+                <span class="account-identity">
+                    <strong>{{ authUser.name }}</strong>
+                    <span class="account-email">{{ authUser.email }}</span>
+                </span>
+            </div>
+
+            <form class="password-form" @submit.prevent="changePassword">
+                <div class="password-form-title">Change Password</div>
+                <div class="password-grid">
+                    <input
+                        v-model="currentPassword"
+                        type="password"
+                        class="form-control form-control-sm"
+                        placeholder="Current password"
+                        autocomplete="current-password"
+                        required
+                        data-testid="current-password-input"
+                    />
+                    <input
+                        v-model="newPassword"
+                        type="password"
+                        class="form-control form-control-sm"
+                        placeholder="New password (8+ chars)"
+                        autocomplete="new-password"
+                        minlength="8"
+                        required
+                        data-testid="new-password-input"
+                    />
+                    <input
+                        v-model="confirmPassword"
+                        type="password"
+                        class="form-control form-control-sm"
+                        placeholder="Confirm new password"
+                        autocomplete="new-password"
+                        minlength="8"
+                        required
+                        data-testid="confirm-password-input"
+                    />
+                </div>
+                <div class="password-form-footer">
+                    <span class="form-msg error" v-if="passwordError" data-testid="password-error">{{ passwordError }}</span>
+                    <span class="form-msg success" v-else-if="passwordSuccess" data-testid="password-success">{{ passwordSuccess }}</span>
+                    <span v-else></span>
+                    <button
+                        type="submit"
+                        class="btn btn-primary btn-sm"
+                        :disabled="changingPassword"
+                        data-testid="change-password-btn"
+                    >
+                        {{ changingPassword ? "Updating..." : "Update Password" }}
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <!-- Admin User Management (primary owner only) -->
+        <section class="settings-card" v-if='authRole === "owner"' data-testid="admin-users-card">
+            <div class="card-section-header">User Accounts (Admin)</div>
+
+            <div class="setting-row" v-for="u in adminUsers" :key="u.id">
+                <span class="setting-label">
+                    <strong>{{ u.name }}</strong>
+                    <span class="account-email ms-2">{{ u.email }}</span>
+                </span>
+                <span class="role-pill">{{ u.role === "owner" ? "Admin" : "Private User" }}</span>
+            </div>
+
+            <form class="password-form" @submit.prevent="createUser">
+                <div class="password-form-title">Add Private Account</div>
+                <div class="password-grid">
+                    <input
+                        v-model="newUserName"
+                        type="text"
+                        class="form-control form-control-sm"
+                        placeholder="Name"
+                        required
+                    />
+                    <input
+                        v-model="newUserEmail"
+                        type="email"
+                        class="form-control form-control-sm"
+                        placeholder="Email"
+                        required
+                    />
+                    <input
+                        v-model="newUserPassword"
+                        type="password"
+                        class="form-control form-control-sm"
+                        placeholder="Initial password (8+ chars)"
+                        minlength="8"
+                        required
+                    />
+                </div>
+                <div class="password-form-footer">
+                    <span class="form-msg error" v-if="createUserError">{{ createUserError }}</span>
+                    <span v-else></span>
+                    <button type="submit" class="btn btn-secondary btn-sm" :disabled="creatingUser">
+                        {{ creatingUser ? "Creating..." : "Create Account" }}
+                    </button>
+                </div>
+            </form>
+        </section>
 
         <section class="settings-card">
             <div class="card-section-header">Score &amp; Display</div>
@@ -426,5 +644,72 @@ export default defineComponent({
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+}
+
+.account-identity {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.84rem;
+    color: var(--text-primary);
+}
+
+.account-email {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.role-pill {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+}
+
+.password-form {
+    padding: 10px 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.password-form-title {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.password-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+@media (max-width: 640px) {
+    .password-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.password-form-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.form-msg {
+    font-size: 0.78rem;
+
+    &.error {
+        color: var(--danger);
+    }
+
+    &.success {
+        color: var(--accent, #22c55e);
+    }
 }
 </style>

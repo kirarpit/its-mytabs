@@ -11,24 +11,33 @@ export default defineComponent({
         return {
             isLoggedIn: false,
             authRole: null,
+            authUser: null,
             ready: false,
             fixedNavbar: false,
         };
     },
     async mounted() {
-        const status = await getAuthStatus();
-        this.isLoggedIn = status.loggedIn;
-        this.authRole = status.role;
-        this.ready = true;
+        await this.refreshAuth();
     },
     watch: {
-        $route() {
+        async $route() {
             this.fixedNavbar = false;
+            await this.refreshAuth();
         },
     },
     methods: {
+        async refreshAuth() {
+            const status = await getAuthStatus();
+            this.isLoggedIn = status.loggedIn;
+            this.authRole = status.role;
+            this.authUser = status.user;
+            this.ready = true;
+        },
         async signOut() {
             await signOutCurrent(this.authRole);
+            this.isLoggedIn = false;
+            this.authRole = null;
+            this.authUser = null;
             this.$router.push("/login");
         },
         onSetFixedHeader(val) {
@@ -69,10 +78,15 @@ export default defineComponent({
                             Guest Space
                         </span>
 
-                        <a href="#" class="nav-item nav-action" @click.prevent="signOut()" v-else-if="isLoggedIn" title="Log out">
-                            <font-awesome-icon :icon='["fas", "arrow-right-from-bracket"]' class="nav-icon" />
-                            <span class="nav-label">Log out</span>
-                        </a>
+                        <template v-else-if="isLoggedIn">
+                            <span class="user-badge" v-if="authUser" :title="authUser.email">
+                                {{ authUser.name }}
+                            </span>
+                            <a href="#" class="nav-item nav-action" @click.prevent="signOut()" title="Log out" data-testid="logout-btn">
+                                <font-awesome-icon :icon='["fas", "arrow-right-from-bracket"]' class="nav-icon" />
+                                <span class="nav-label">Log out</span>
+                            </a>
+                        </template>
 
                         <router-link to="/login" class="nav-item nav-action" v-else title="Log in">
                             <font-awesome-icon :icon='["fas", "arrow-right-to-bracket"]' class="nav-icon" />
@@ -179,7 +193,8 @@ export default defineComponent({
         }
     }
 
-    .guest-badge {
+    .guest-badge,
+    .user-badge {
         display: inline-flex;
         align-items: center;
         height: 24px;
@@ -191,6 +206,7 @@ export default defineComponent({
         background-color: var(--bg-elevated);
         border: 1px solid var(--border-subtle);
         white-space: nowrap;
+        margin-right: 4px;
     }
 }
 

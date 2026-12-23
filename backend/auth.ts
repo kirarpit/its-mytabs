@@ -13,9 +13,14 @@ import type { TabInfo } from "./zod.ts";
 export const GUEST_COOKIE_NAME = "mytabs_guest";
 
 export interface Actor {
-    role: "owner" | "guest";
+    role: "owner" | "user" | "guest";
     id: string;
     settingsKey: string;
+    user?: {
+        id: string;
+        name: string;
+        email: string;
+    };
 }
 
 const configJSONPath = path.join(dataDir, "config.json");
@@ -82,6 +87,42 @@ export function isDisableSignUp() {
 
 export function disableSignUp() {
     auth.options.emailAndPassword.disableSignUp = true;
+}
+
+export function getPrimaryOwnerUserId(): string | null {
+    const row = db.prepare("SELECT id FROM user ORDER BY createdAt ASC LIMIT 1").get() as { id?: string } | undefined;
+    return row?.id || null;
+}
+
+export function listAllUsers(): Array<{ id: string; name: string; email: string; createdAt: string; role: "owner" | "user" }> {
+    const ownerId = getPrimaryOwnerUserId();
+    const rows = db.prepare("SELECT id, name, email, createdAt FROM user ORDER BY createdAt ASC").all() as Array<{
+        id: string;
+        name: string;
+        email: string;
+        createdAt: string;
+    }>;
+    return rows.map((r) => ({
+        ...r,
+        role: r.id === ownerId ? "owner" : "user",
+    }));
+}
+
+export async function createUserAccount(params: { name: string; email: string; password: string }) {
+    const prev = auth.options.emailAndPassword.disableSignUp;
+    auth.options.emailAndPassword.disableSignUp = false;
+    try {
+        const res = await auth.api.signUpEmail({
+            body: {
+                name: params.name.trim(),
+                email: params.email.trim().toLowerCase(),
+                password: params.password,
+            },
+        });
+        return res;
+    } finally {
+        auth.options.emailAndPassword.disableSignUp = prev || hasUser();
+    }
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -186,10 +227,17 @@ export function buildGuestCookie(token: string, isHttps: boolean, maxAgeSeconds 
 export async function getOptionalActor(c: Context): Promise<Actor | null> {
     const session = await auth.api.getSession(c.req.raw);
     if (session) {
+        const primaryOwnerId = getPrimaryOwnerUserId();
+        const isPrimaryOwner = !primaryOwnerId || session.user.id === primaryOwnerId;
         return {
-            role: "owner",
-            id: "owner",
+            role: isPrimaryOwner ? "owner" : "user",
+            id: isPrimaryOwner ? "owner" : `user:${session.user.id}`,
             settingsKey: session.user.id,
+            user: {
+                id: session.user.id,
+                name: session.user.name || session.user.email,
+                email: session.user.email,
+            },
         };
     }
 

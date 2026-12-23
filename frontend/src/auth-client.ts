@@ -5,10 +5,17 @@ export const authClient = createAuthClient({
     baseURL: baseURL,
 });
 
+export interface AuthUser {
+    id: string;
+    name: string;
+    email: string;
+}
+
 export interface AuthStatus {
     loggedIn: boolean;
-    role: "owner" | "guest" | null;
+    role: "owner" | "user" | "guest" | null;
     actorId: string | null;
+    user: AuthUser | null;
 }
 
 export async function getAuthStatus(): Promise<AuthStatus> {
@@ -22,6 +29,7 @@ export async function getAuthStatus(): Promise<AuthStatus> {
                 loggedIn: Boolean(data.loggedIn),
                 role: data.role || null,
                 actorId: data.actorId || null,
+                user: data.user || null,
             };
         }
     } catch {
@@ -29,9 +37,20 @@ export async function getAuthStatus(): Promise<AuthStatus> {
     }
     const session = await authClient.getSession();
     if (session.data !== null) {
-        return { loggedIn: true, role: "owner", actorId: "owner" };
+        return {
+            loggedIn: true,
+            role: "owner",
+            actorId: "owner",
+            user: session.data.user
+                ? {
+                      id: session.data.user.id,
+                      name: session.data.user.name || session.data.user.email,
+                      email: session.data.user.email,
+                  }
+                : null,
+        };
     }
-    return { loggedIn: false, role: null, actorId: null };
+    return { loggedIn: false, role: null, actorId: null, user: null };
 }
 
 export async function isLoggedIn(): Promise<boolean> {
@@ -39,13 +58,16 @@ export async function isLoggedIn(): Promise<boolean> {
     return status.loggedIn;
 }
 
-export async function signOutCurrent(role?: "owner" | "guest" | null): Promise<void> {
-    if (role === "guest") {
+export async function signOutCurrent(role?: "owner" | "user" | "guest" | null): Promise<void> {
+    try {
         await fetch(baseURL + "/api/guest/logout", {
             method: "POST",
             credentials: "include",
         });
-    } else {
+    } catch {
+        // ignore
+    }
+    if (role !== "guest") {
         await authClient.signOut();
     }
 }
