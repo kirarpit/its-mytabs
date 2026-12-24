@@ -1556,20 +1556,23 @@ export default defineComponent({
                 };
 
                 // In 2-Page book mode, flip pages automatically instead of scrolling vertically.
-                // In Single Page mode, delegate cleanly to alphaTab's native scroll handler.
+                // In vertical Single Page mode, only scroll when the active system actually
+                // approaches/leaves the visible viewport (never yank an already-visible line).
                 this.api.customScrollHandler = {
                     forceScrollTo: (beatBounds) => {
                         if (this.isDoublePageActive) {
                             this.flipToBeatSpread(beatBounds);
-                        } else if (this.api?._defaultScrollHandler) {
-                            this.api._defaultScrollHandler.forceScrollTo(beatBounds);
+                        } else if (this.setting.scoreStyle === "horizontal-tab") {
+                            this.api?._defaultScrollHandler?.forceScrollTo(beatBounds);
+                        } else {
+                            this.smartScrollToBeat(beatBounds, true);
                         }
                     },
                     onBeatCursorUpdating: (startBeat, endBeat, cursorMode, startX, endX, duration) => {
                         if (this.isDoublePageActive) {
                             this.flipToBeatSpread(startBeat);
-                        } else if (this.api?._defaultScrollHandler) {
-                            this.api._defaultScrollHandler.onBeatCursorUpdating(
+                        } else if (this.setting.scoreStyle === "horizontal-tab") {
+                            this.api?._defaultScrollHandler?.onBeatCursorUpdating(
                                 startBeat,
                                 endBeat,
                                 cursorMode,
@@ -1577,6 +1580,8 @@ export default defineComponent({
                                 endX,
                                 duration,
                             );
+                        } else {
+                            this.smartScrollToBeat(startBeat, false);
                         }
                     },
                 };
@@ -4071,6 +4076,51 @@ export default defineComponent({
                 cancelAnimationFrame(this.cursorSyncRaf);
                 this.cursorSyncRaf = null;
             }
+        },
+
+        smartScrollToBeat(beatBounds, force = false) {
+            if (!beatBounds || this.scrollMode === ScrollMode.Off) {
+                return;
+            }
+            const sysBounds =
+                beatBounds.barBounds?.masterBarBounds?.staffSystemBounds?.visualBounds ||
+                beatBounds.barBounds?.masterBarBounds?.visualBounds;
+            if (!sysBounds) {
+                return;
+            }
+            const surface =
+                this.$refs.bassTabContainer?.querySelector(".at-surface") || this.$refs.bassTabContainer;
+            if (!surface) {
+                return;
+            }
+
+            const sysY = Math.round(sysBounds.y);
+            if (!force && this._lastSmartScrollSysY === sysY) {
+                return;
+            }
+
+            const surfRect = surface.getBoundingClientRect();
+            const sysTop = surfRect.top + sysBounds.y;
+            const sysBottom = sysTop + sysBounds.h;
+
+            // Comfort zone: below top nav bar, above bottom playback dock
+            const topSafe = 68;
+            const bottomSafe = window.innerHeight - 96;
+
+            // If the active system is already fully visible inside the comfort zone,
+            // do not scroll — keeps clicked lines and multi-line selections steady.
+            if (sysTop >= topSafe && sysBottom <= bottomSafe) {
+                this._lastSmartScrollSysY = sysY;
+                return;
+            }
+
+            this._lastSmartScrollSysY = sysY;
+            const desiredTop = Math.max(topSafe + 16, Math.round(window.innerHeight * 0.18));
+            const targetScrollY = Math.max(0, Math.round(window.scrollY + sysTop - desiredTop));
+            window.scrollTo({
+                top: targetScrollY,
+                behavior: "smooth",
+            });
         },
 
         toggleSolo(trackID) {
