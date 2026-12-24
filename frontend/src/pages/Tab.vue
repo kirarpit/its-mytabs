@@ -603,7 +603,6 @@ export default defineComponent({
                 } else {
                     this.api.pause();
                 }
-                releaseWakeLock();
                 this.saveLastTick(savedTick);
             }
 
@@ -890,12 +889,16 @@ export default defineComponent({
             });
         }
 
+        // Keep the screen awake for the entire time this score is open (even while paused/reading)
+        requestWakeLock();
+
         await this.initSocketIO();
 
         console.log("Mounted");
     },
     beforeUnmount() {
         console.log("Before unmount");
+        releaseWakeLock();
         if (this.api && this.hasRestoredPosition && this.api.tickPosition !== undefined) {
             this.saveLastTick(this.api.tickPosition);
         }

@@ -224,33 +224,148 @@ export class ActionBuffer {
     }
 }
 
-let wakeLock: WakeLockSentinel = null;
+// Minimal 2-second 16x16 H.264 + silent AAC MP4 used as a Screen Wake Lock
+// fallback when navigator.wakeLock is unavailable (e.g. plain HTTP LAN URLs).
+const NOSLEEP_MP4_DATA_URL =
+    "data:video/mp4;base64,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AAAkqXRvbwAAABxkYXRhAAAAAQAAAABMYXZmNjMuMS4xMDEAAAAIZnJlZQAAA/ltZGF03ABMYXZjNjMuMS4xMDEAAjBADgAAAmIGBf//XtxF6b3m2Ui3lizYINkj7u94MjY0IC0gY29yZSAxNjUgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDI1IC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MCByZWY9MyBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgxOjB4MTExIG1lPWhleCBzdWJtZT03IHBzeT0xIHBzeV9yZD0xLjAwOjAuMDAgbWl4ZWRfcmVmPTEgbWVfcmFuZ2U9MTYgY2hyb21hX21lPTEgdHJlbGxpcz0xIDh4OGRjdD0wIGNxbT0wIGRlYWR6b25lPTIxLDExIGZhc3RfcHNraXA9MSBjaHJvbWFfcXBfb2Zmc2V0PS0yIHRocmVhZHM9MSBsb29rYWhlYWRfdGhyZWFkcz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgY29uc3RyYWluZWRfaW50cmE9MCBiZnJhbWVzPTAgd2VpZ2h0cD0wIGtleWludD0yNTAga2V5aW50X21pbj0xIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9NDAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAADmWIhAW///8PRQABT3+AARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcAAAAGQZo4CvqAARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBw==";
 
-// Suggested by https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API
+let wakeLock: WakeLockSentinel | null = null;
+let wakeLockWanted = false;
+let noSleepVideo: HTMLVideoElement | null = null;
+let gestureHookAttached = false;
+
+function ensureNoSleepVideo(): HTMLVideoElement | null {
+    if (typeof document === "undefined" || !document.body) {
+        return null;
+    }
+    if (!noSleepVideo) {
+        const video = document.createElement("video");
+        video.setAttribute("playsinline", "");
+        video.setAttribute("aria-hidden", "true");
+        video.loop = true;
+        video.muted = true;
+        video.volume = 0.001;
+        video.src = NOSLEEP_MP4_DATA_URL;
+        // Keep rendered in viewport (1x1 at ~1% opacity) so Chromium holds a display wake lock
+        video.style.position = "fixed";
+        video.style.width = "1px";
+        video.style.height = "1px";
+        video.style.bottom = "0";
+        video.style.right = "0";
+        video.style.opacity = "0.01";
+        video.style.pointerEvents = "none";
+        video.style.zIndex = "-1";
+        document.body.appendChild(video);
+        noSleepVideo = video;
+    }
+    return noSleepVideo;
+}
+
+async function startNoSleepFallback(fromGesture = false) {
+    const video = ensureNoSleepVideo();
+    if (!video) return;
+    try {
+        // On a user gesture, unmute the digital-silence AAC track so Chromium's
+        // media wake-lock heuristics treat it as an active media presentation.
+        if (fromGesture) {
+            video.muted = false;
+            video.volume = 0.001;
+        }
+        if (video.paused) {
+            await video.play();
+        }
+    } catch {
+        // If unmuted autoplay was rejected before gesture, fall back to muted play
+        try {
+            video.muted = true;
+            if (video.paused) {
+                await video.play();
+            }
+        } catch {
+            // Will retry automatically on next pointerdown/keydown gesture
+        }
+    }
+}
+
+function stopNoSleepFallback() {
+    if (noSleepVideo) {
+        try {
+            noSleepVideo.pause();
+            noSleepVideo.remove();
+        } catch {
+            // ignore
+        }
+        noSleepVideo = null;
+    }
+}
+
+function onWakeLockUserGesture() {
+    if (!wakeLockWanted || document.visibilityState !== "visible") {
+        return;
+    }
+    if ("wakeLock" in navigator) {
+        if (!wakeLock || wakeLock.released) {
+            requestWakeLock();
+        }
+    } else {
+        startNoSleepFallback(true);
+    }
+}
+
+function attachWakeLockGestureHook() {
+    if (gestureHookAttached || typeof window === "undefined") return;
+    gestureHookAttached = true;
+    window.addEventListener("pointerdown", onWakeLockUserGesture, { passive: true });
+    window.addEventListener("keydown", onWakeLockUserGesture, { passive: true });
+}
+
+function detachWakeLockGestureHook() {
+    if (!gestureHookAttached || typeof window === "undefined") return;
+    gestureHookAttached = false;
+    window.removeEventListener("pointerdown", onWakeLockUserGesture);
+    window.removeEventListener("keydown", onWakeLockUserGesture);
+}
+
+// Re-acquire wake lock automatically whenever returning to this browser tab
 document.addEventListener("visibilitychange", async () => {
-    if (wakeLock !== null && document.visibilityState === "visible") {
-        // Request a wake lock again when the page becomes visible
+    if (!wakeLockWanted) return;
+    if (document.visibilityState === "visible") {
         await requestWakeLock();
+    } else if (noSleepVideo && !noSleepVideo.paused) {
+        noSleepVideo.pause();
     }
 });
 
 export async function requestWakeLock() {
-    try {
-        if ("wakeLock" in navigator) {
-            wakeLock = await navigator.wakeLock.request("screen");
-            console.log("Wake lock is active");
-            wakeLock.addEventListener("release", () => {
-                console.log("Wake lock released");
-            });
-        } else {
-            console.log("Wake Lock API not supported.");
-        }
-    } catch (err) {
-        console.error(`${err.name}, ${err.message}`);
+    wakeLockWanted = true;
+    attachWakeLockGestureHook();
+
+    if (document.visibilityState !== "visible") {
+        return;
     }
+
+    if ("wakeLock" in navigator) {
+        try {
+            if (wakeLock && !wakeLock.released) {
+                return;
+            }
+            wakeLock = await navigator.wakeLock.request("screen");
+            wakeLock.addEventListener("release", () => {
+                wakeLock = null;
+            });
+            return;
+        } catch {
+            // Fall through to video fallback if Wake Lock request was rejected
+        }
+    }
+
+    await startNoSleepFallback(false);
 }
 
 export async function releaseWakeLock() {
+    wakeLockWanted = false;
+    detachWakeLockGestureHook();
+    stopNoSleepFallback();
     try {
         if (wakeLock != null) {
             await wakeLock.release();
