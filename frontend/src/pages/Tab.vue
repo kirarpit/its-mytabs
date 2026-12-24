@@ -1032,13 +1032,21 @@ export default defineComponent({
             if (!this.api) {
                 return;
             }
-            this.api.stop();
+            // Immediately disconnect WebAudio output on the main thread BEFORE posting stop()
+            // so zero stale `samplesPlayed` packets from the previous audio buffer can arrive
+            // at the worker after seek/stop and permanently push _timePosition ahead of audio.
             const out = this.api.player?.output;
+            try {
+                out?.pause?.();
+                out?.resetSamples?.();
+            } catch {
+                // ignore
+            }
             if (out && typeof out._requestedBufferCount === "number") {
                 out._requestedBufferCount = 0;
             }
+            this.api.stop();
             this.lastSynthPos = null;
-            this.measuredScriptProcLeadMs = null;
             this.lastRenderedTick = null;
             this.playStartTick = targetTick;
             metronomeEngine.resetSyncHistory();
@@ -1460,6 +1468,7 @@ export default defineComponent({
                     this.updateCurrentBarMeter(e.currentTick);
                     if (e.isSeek) {
                         this.lastRenderedTick = null;
+                        this.playStartTick = e.currentTick;
                         metronomeEngine.resetSyncHistory();
                         this.saveLastTick(e.currentTick);
                     } else if (this.playing && e.currentTick >= 0) {
@@ -1689,12 +1698,21 @@ export default defineComponent({
                         return;
                     }
 
-                    const clickedTick = beat?.beat?.absolutePlaybackStart ?? beat?.absolutePlaybackStart;
+                    const modelBeat = beat?.beat ?? beat;
+                    const tickCache = this.api?._tickCache;
+                    const masterBar = modelBeat?.voice?.bar?.masterBar;
+                    const clickedTick =
+                        tickCache?.getMasterBarStart && masterBar
+                            ? tickCache.getMasterBarStart(masterBar) + modelBeat.playbackStart
+                            : modelBeat?.absolutePlaybackStart;
                     if (typeof clickedTick === "number" && clickedTick >= 0) {
                         this.saveLastTick(clickedTick, true);
                     }
 
-                    if (this.playing && this.enableCountIn) {
+                    if (this.playing && (this.enableCountIn || this.currentAudio === "synth")) {
+                        // Mid-play synth seek: cleanly stop output + reset worker before playing from
+                        // clickedTick so stale in-flight samplesPlayed messages cannot push the cursor
+                        // permanently ahead of the audio.
                         this.startPlayback(typeof clickedTick === "number" && clickedTick >= 0 ? clickedTick : null);
                     }
                 });
@@ -3991,8 +4009,8 @@ export default defineComponent({
                     const minTick = Math.min(0, pos.tick);
                     let correctedTick = Math.max(minTick, pos.tick + deltaTicks);
 
-                    // Never step backward behind the seeked play-start position on initial buffer fill
-                    if (this.lastRenderedTick === null && pos.tick >= this.playStartTick && correctedTick < this.playStartTick) {
+                    // Never step backward behind the seeked play-start position while initial audio buffer fills
+                    if (pos.tick >= this.playStartTick && correctedTick < this.playStartTick) {
                         correctedTick = this.playStartTick;
                     }
 
