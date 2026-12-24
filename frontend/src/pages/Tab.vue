@@ -166,6 +166,7 @@ export default defineComponent({
             mutedVoices: {},
             cursorSyncRaf: null,
             lastSynthPos: null,
+            measuredScriptProcLeadMs: null,
             synthReady: false,
             pendingPlayOnReady: false,
             lastRenderedTick: null,
@@ -565,6 +566,7 @@ export default defineComponent({
 
                 // Unlock AlphaTab's WebAudio output synchronously on the user gesture
                 // so delayed playback after count-in is never blocked by autoplay policy.
+                this.attachAudioLatencyProbe();
                 try {
                     this.api.player?.output?.activate?.();
                 } catch {
@@ -756,8 +758,13 @@ export default defineComponent({
         this.tabID = this.$route.params.id;
         this.globalSetting = getSetting();
         const tabOverrides = this.loadTabOverrides();
+        delete tabOverrides.visualSyncOffsetMs;
         this.hasTabOverrides = Object.keys(tabOverrides).length > 0;
-        this.setting = SettingSchema.parse({ ...this.globalSetting, ...tabOverrides });
+        this.setting = SettingSchema.parse({
+            ...this.globalSetting,
+            ...tabOverrides,
+            visualSyncOffsetMs: this.globalSetting.visualSyncOffsetMs ?? 0,
+        });
         this.toolbarHidden = this.setting.toolbarAutoHide;
         this.loadSavedVolume();
         this.loadSavedMetronomeSettings();
@@ -1028,6 +1035,7 @@ export default defineComponent({
                 out._requestedBufferCount = 0;
             }
             this.lastSynthPos = null;
+            this.measuredScriptProcLeadMs = null;
             this.lastRenderedTick = null;
             this.playStartTick = targetTick;
             metronomeEngine.resetSyncHistory();
@@ -1421,6 +1429,8 @@ export default defineComponent({
                 });
 
                 this.synthReady = false;
+                this.measuredScriptProcLeadMs = null;
+                this.attachAudioLatencyProbe();
                 this.applyFingeringSettings();
 
                 // Track live modified tempo + AudioContext timestamp for sample-accurate cursor & metronome sync
@@ -1832,6 +1842,7 @@ export default defineComponent({
             this.activeBeatIndex = -1;
             this.origCursorUpdateTick = null;
             this.lastSynthPos = null;
+            this.measuredScriptProcLeadMs = null;
             this.lastRenderedTick = null;
             this.api?.destroy();
             this.api = undefined;
@@ -2514,8 +2525,10 @@ export default defineComponent({
 
         async initSynth() {
             this.synthReady = false;
+            this.measuredScriptProcLeadMs = null;
             this.api.settings.player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
             this.api.updateSettings();
+            this.attachAudioLatencyProbe();
             this.pause();
         },
 
@@ -2944,6 +2957,38 @@ export default defineComponent({
             }
         },
 
+        attachAudioLatencyProbe() {
+            const out = this.api?.player?.output;
+            if (!out || out.__latencyProbed || typeof out.play !== "function") {
+                return;
+            }
+            out.__latencyProbed = true;
+            const origPlay = out.play.bind(out);
+            out.play = () => {
+                origPlay();
+                const node = out._audioNode;
+                const ctx = out.context;
+                if (node && ctx && typeof node.onaudioprocess === "function" && !node.__latencyWrapped) {
+                    const origProc = node.onaudioprocess;
+                    node.__latencyWrapped = true;
+                    node.onaudioprocess = (ev) => {
+                        if (ctx && typeof ev.playbackTime === "number" && ev.playbackTime > 0) {
+                            const sr = ctx.sampleRate || 44100;
+                            const bufFrames = ev.outputBuffer?.length || node.bufferSize || 4096;
+                            const leadMs = (ev.playbackTime - ctx.currentTime + bufFrames / sr) * 1000;
+                            if (leadMs > 0 && leadMs < 1000) {
+                                this.measuredScriptProcLeadMs =
+                                    this.measuredScriptProcLeadMs === null
+                                        ? leadMs
+                                        : this.measuredScriptProcLeadMs * 0.8 + leadMs * 0.2;
+                            }
+                        }
+                        return origProc(ev);
+                    };
+                }
+            };
+        },
+
         getSynthOutputBufferDelayMs() {
             if (this.currentAudio !== "synth" || !this.api?.player?.output) {
                 return 0;
@@ -2952,12 +2997,15 @@ export default defineComponent({
             const ctx = out.context;
             const sampleRate = ctx?.sampleRate || 44100;
             if (out._audioNode) {
+                if (this.measuredScriptProcLeadMs !== null) {
+                    return this.measuredScriptProcLeadMs;
+                }
                 const bufFrames = out._audioNode.bufferSize || 4096;
-                // ScriptProcessor schedules outputBuffer +1 buffer ahead and reports all frames played immediately -> 2*B
+                // Fallback before first onaudioprocess: ScriptProcessor schedules outputBuffer ahead and reports frames immediately
                 return 2 * (bufFrames / sampleRate) * 1000;
             }
-            // AudioWorklet 128-frame render quantum
-            return 2 * (128 / sampleRate) * 1000;
+            // AudioWorklet 128-frame render quantum reporting lead
+            return (128 / sampleRate) * 1000;
         },
 
         pushMetronomeSyncAnchor(tick, bpm, ctxTime = null) {
@@ -3076,6 +3124,7 @@ export default defineComponent({
                 const base = SettingSchema.parse(this.globalSetting || getSetting());
                 const overrides = {};
                 for (const key of Object.keys(parsed)) {
+                    if (key === "visualSyncOffsetMs") continue;
                     if (parsed[key] !== base[key]) {
                         overrides[key] = parsed[key];
                     }
@@ -3853,19 +3902,29 @@ export default defineComponent({
         },
 
         setVisualSyncOffset(ms) {
-            const val = Math.max(-150, Math.min(250, parseInt(ms, 10) || 0));
+            const val = Math.max(-150, Math.min(350, parseInt(ms, 10) || 0));
             this.setting.visualSyncOffsetMs = val;
-            this.saveSetting();
+            this.lastRenderedTick = null;
+            // Save device-wide in global userSetting (audio hardware latency is per-device, not per-score)
+            try {
+                const base = SettingSchema.parse({ ...(this.globalSetting || getSetting()), visualSyncOffsetMs: val });
+                localStorage.setItem("userSetting", JSON.stringify(base));
+                this.globalSetting = { ...base };
+            } catch (e) {
+                console.error("Failed to save global visualSyncOffsetMs:", e);
+            }
         },
 
         /**
-         * Compute the WebAudio synth output pipeline lead (ms) between when alphaTab
-         * fires playerPositionChanged and when those samples actually leave the speakers.
-         * In ScriptProcessor mode (plain HTTP LAN), onaudioprocess writes 4096-frame buffers
-         * scheduled +1 buffer ahead (e.playbackTime = ctx.currentTime + B) and immediately
-         * reports all 4096 frames as played (+B), totaling 2*B + baseLatency + outputLatency.
-         * Many desktop browsers (macOS/Windows Chrome, Safari) report outputLatency = 0 or
-         * only the HAL render buffer without OS mixer/DAC delay, so floor at 45ms.
+         * Measure the real-time WebAudio synth pipeline lead (ms) between when alphaTab
+         * fires playerPositionChanged and when those samples actually reach the OS audio output.
+         *
+         * Combines two live Web Audio measurements instead of static OS guesses:
+         * 1. Software buffer lead: exact `(ev.playbackTime - ctx.currentTime + bufSec)` measured
+         *    directly from ScriptProcessor's onaudioprocess (or 128-frame quantum in AudioWorklet).
+         * 2. Hardware output lead: live `(ctx.currentTime - ctx.getOutputTimestamp().contextTime)`
+         *    from Chrome/Safari's audio output clock (captures Windows WASAPI / CoreAudio buffers
+         *    even when `ctx.outputLatency` is reported as 0).
          */
         getWebAudioLatencyMs() {
             if (this.currentAudio !== "synth" || !this.api?.player?.output) {
@@ -3876,21 +3935,35 @@ export default defineComponent({
             if (!ctx) {
                 return 0;
             }
-            const sampleRate = ctx.sampleRate || 44100;
+            const synthBufferLeadMs = this.getSynthOutputBufferDelayMs();
             const reportedOutLatMs = (ctx.outputLatency || 0) * 1000;
-            const outLatMs = Math.max(reportedOutLatMs, 45);
             const baseLatMs = (ctx.baseLatency || 0) * 1000;
-            if (out._audioNode) {
-                const bufMs = (4096 / sampleRate) * 1000;
-                return 2 * bufMs + baseLatMs + outLatMs;
+
+            let measuredHwMs = 0;
+            if (typeof ctx.getOutputTimestamp === "function") {
+                try {
+                    const ts = ctx.getOutputTimestamp();
+                    if (ts && typeof ts.contextTime === "number" && ts.contextTime > 0) {
+                        const diffMs = (ctx.currentTime - ts.contextTime) * 1000;
+                        if (diffMs > 0 && diffMs < 500) {
+                            measuredHwMs = diffMs;
+                        }
+                    }
+                } catch {
+                    // ignore
+                }
             }
-            const quantumMs = (128 / sampleRate) * 1000;
-            return 2 * quantumMs + baseLatMs + outLatMs;
+
+            // Use the live measured OS pipeline delay when available, floored at 45ms for browsers
+            // that omit OS mixer/DAC delay.
+            const hwLatencyMs = Math.max(measuredHwMs, reportedOutLatMs + baseLatMs, 45);
+            return synthBufferLeadMs + hwLatencyMs;
         },
 
         startCursorSyncLoop() {
             this.stopCursorSyncLoop();
             this.lastSynthPos = null;
+            this.measuredScriptProcLeadMs = null;
             this.lastRenderedTick = null;
             this.playStartTick = this.api?.tickPosition ?? 0;
 
@@ -3924,7 +3997,7 @@ export default defineComponent({
                     if (
                         this.lastRenderedTick !== null &&
                         correctedTick < this.lastRenderedTick &&
-                        this.lastRenderedTick - correctedTick < 300
+                        this.lastRenderedTick - correctedTick < 45
                     ) {
                         correctedTick = this.lastRenderedTick;
                     }
@@ -5694,14 +5767,14 @@ export default defineComponent({
                             type="range"
                             class="form-range sync-slider"
                             min="-150"
-                            max="250"
+                            max="350"
                             step="5"
                             :value="setting.visualSyncOffsetMs || 0"
                             @input="setVisualSyncOffset($event.target.value)"
                         />
                         <div class="d-flex justify-content-between sync-hints">
                             <span>−150ms (cursor right)</span>
-                            <span>+250ms (cursor left)</span>
+                            <span>+350ms (all scores)</span>
                         </div>
                     </div>
 

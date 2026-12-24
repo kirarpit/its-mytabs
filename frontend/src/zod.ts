@@ -22,7 +22,7 @@ export const SettingSchema = z.object({
     fingeringMode: z.enum(["score", "effect-band", "hidden"]).default("score"),
     showLeftHandFingering: z.boolean().default(true),
     showRightHandFingering: z.boolean().default(true),
-    visualSyncOffsetMs: z.number().min(-150).max(250).default(0),
+    visualSyncOffsetMs: z.number().min(-150).max(350).default(0),
     pageWidth: z.enum(["narrow", "page", "wide", "full"]).default("page"),
     pageLayout: z.enum(["single", "double"]).default("single"),
 });
