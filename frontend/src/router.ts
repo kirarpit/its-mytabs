@@ -5,6 +5,7 @@ import Dashboard from "./pages/Dashboard.vue";
 import Home from "./pages/Home.vue";
 import Register from "./pages/Register.vue";
 import Login from "./pages/Login.vue";
+import QrApprove from "./pages/QrApprove.vue";
 import TabConfig from "./pages/TabConfig.vue";
 import Settings from "./pages/Settings.vue";
 import TabNew from "./pages/TabNew.vue";
@@ -64,6 +65,11 @@ const routes: RouteRecordRaw[] = [
                 name: "login",
                 path: "/login",
                 component: Login,
+            },
+            {
+                name: "qrApprove",
+                path: "/qr-login/:token",
+                component: QrApprove,
             },
         ],
     },

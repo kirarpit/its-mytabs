@@ -2,16 +2,23 @@ import { serve, ServerType } from "@hono/node-server";
 import { Context, Hono } from "@hono/hono";
 import * as fs from "@std/fs";
 import {
+    approveQrLoginChallenge,
     auth,
     buildGuestCookie,
+    createQrLoginChallenge,
     createUserAccount,
+    denyQrLoginChallenge,
+    getCurrentSession,
     getGuestSlugEntries,
     getOptionalActor,
+    getQrLoginChallenge,
     isFinishSetup,
+    issueBetterAuthSessionCookie,
     listAllUsers,
     requireActor,
     requireTabAccess,
     resolveGuestToken,
+    verifyAndPollQrLogin,
     verifyWorkerSecret,
 } from "./auth.ts";
 import { SignUpSchema, SyncRequestSchema, UpdateTabFavSchema, UpdateTabFolderSchema, UpdateTabInfoSchema, YoutubeAddDataSchema } from "./zod.ts";
@@ -275,6 +282,120 @@ export async function main() {
         const isHttps = proto.split(",")[0].trim().toLowerCase() === "https";
         c.header("Set-Cookie", buildGuestCookie("", isHttps, 0));
         return c.json({ ok: true });
+    });
+
+    // -----------------------------------------------------------------------
+    // QR Code Device Sign-In endpoints (passwordless login on another device)
+    // -----------------------------------------------------------------------
+    const isHttpsRequest = (c: Context) => {
+        const proto = c.req.header("x-forwarded-proto") || (c.req.url.startsWith("https:") ? "https" : "http");
+        return proto.split(",")[0].trim().toLowerCase() === "https";
+    };
+
+    app.post("/api/qr-login/create", (c) => {
+        c.header("Cache-Control", "no-store");
+        const entry = createQrLoginChallenge(c.req.header("user-agent"));
+        return c.json({
+            ok: true,
+            token: entry.token,
+            pollSecret: entry.pollSecret,
+            expiresAt: entry.expiresAt,
+            expiresInSec: Math.max(1, Math.round((entry.expiresAt - Date.now()) / 1000)),
+        });
+    });
+
+    app.get("/api/qr-login/info/:token", async (c) => {
+        c.header("Cache-Control", "no-store");
+        try {
+            const token = c.req.param("token");
+            const entry = getQrLoginChallenge(token);
+            const session = await auth.api.getSession(c.req.raw);
+            return c.json({
+                ok: true,
+                status: entry ? entry.status : "expired",
+                deviceLabel: entry?.deviceLabel || null,
+                expiresAt: entry?.expiresAt || null,
+                loggedIn: !!session,
+                currentUser: session
+                    ? {
+                        name: session.user.name || session.user.email,
+                        email: session.user.email,
+                    }
+                    : null,
+            });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    app.post("/api/qr-login/approve/:token", async (c) => {
+        c.header("Cache-Control", "no-store");
+        try {
+            const session = await getCurrentSession(c);
+            const token = c.req.param("token");
+            let shortLived = true;
+            try {
+                const body = await c.req.json();
+                if (typeof body?.shortLived === "boolean") {
+                    shortLived = body.shortLived;
+                }
+            } catch {
+                // Default shortLived = true
+            }
+            const result = approveQrLoginChallenge(token, session.user.id, shortLived);
+            if (result === "not_found") {
+                return c.json({ ok: false, msg: "This QR code has expired. Please scan a fresh code." }, 410);
+            }
+            if (result === "not_pending") {
+                return c.json({ ok: false, msg: "This QR sign-in request has already been handled." }, 409);
+            }
+            return c.json({ ok: true, status: "approved" });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    app.post("/api/qr-login/deny/:token", async (c) => {
+        c.header("Cache-Control", "no-store");
+        try {
+            await getCurrentSession(c);
+            const token = c.req.param("token");
+            const result = denyQrLoginChallenge(token);
+            if (result === "not_found") {
+                return c.json({ ok: false, msg: "This QR code has already expired." }, 410);
+            }
+            return c.json({ ok: true, status: "denied" });
+        } catch (e) {
+            return generalError(c, e);
+        }
+    });
+
+    app.post("/api/qr-login/poll", async (c) => {
+        c.header("Cache-Control", "no-store");
+        try {
+            const body = await c.req.json();
+            const token = typeof body?.token === "string" ? body.token : "";
+            const pollSecret = typeof body?.pollSecret === "string" ? body.pollSecret : "";
+            const result = verifyAndPollQrLogin(token, pollSecret);
+
+            if (result.status === "approved" && result.entry?.approvedUserId) {
+                const isHttps = isHttpsRequest(c);
+                const sessionCookie = await issueBetterAuthSessionCookie(
+                    result.entry.approvedUserId,
+                    c.req.raw,
+                    isHttps,
+                    result.entry.shortLived !== false,
+                );
+                c.header("Set-Cookie", sessionCookie, { append: true });
+                // Clear any legacy guest cookie so only the signed-in account session is active
+                c.header("Set-Cookie", buildGuestCookie("", isHttps, 0), { append: true });
+                return c.json({ ok: true, status: "claimed" });
+            }
+
+            return c.json({ ok: true, status: result.status });
+        } catch (e) {
+            return generalError(c, e);
+        }
     });
 
     // Is Disable Sign Up

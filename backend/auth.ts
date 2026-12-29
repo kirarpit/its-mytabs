@@ -1,7 +1,7 @@
 import { betterAuth } from "better-auth";
 import { db, hasUser } from "./db.ts";
 import * as fs from "@std/fs";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { devOriginList } from "./util.ts";
 import { createAuthMiddleware } from "better-auth/api";
@@ -193,7 +193,7 @@ export function getGuestSlugEntries(): Array<{ slug: string; guestId: string; to
     for (const entry of parseGuestTokens()) {
         tokensByGuest.set(entry.guestId, entry.token);
     }
-    const reserved = new Set(["api", "guest", "login", "register", "new-tab", "settings", "tab", "assets", "font", "robots.txt"]);
+    const reserved = new Set(["api", "guest", "login", "register", "qr-login", "new-tab", "settings", "tab", "assets", "font", "robots.txt"]);
     const result: Array<{ slug: string; guestId: string; token: string }> = [];
     for (const item of raw.split(",")) {
         const trimmed = item.trim();
@@ -307,4 +307,154 @@ export async function getCurrentSession(c: Context) {
 
 async function generateRandomSecret() {
     return Buffer.from(randomBytes(54)).toString("hex");
+}
+
+// ---------------------------------------------------------------------------
+// QR Code Device Sign-In (short-lived, single-use, pollSecret-bound)
+// ---------------------------------------------------------------------------
+
+export interface QrLoginEntry {
+    token: string;
+    pollSecret: string;
+    status: "pending" | "approved" | "denied";
+    deviceLabel: string;
+    createdAt: number;
+    expiresAt: number;
+    approvedUserId?: string;
+    shortLived?: boolean;
+}
+
+const QR_LOGIN_TTL_MS = 3 * 60 * 1000; // 3 minutes
+const QR_LOGIN_MAX_ENTRIES = 200;
+const qrLoginStore = new Map<string, QrLoginEntry>();
+
+function pruneExpiredQrLogins() {
+    const now = Date.now();
+    for (const [k, v] of qrLoginStore.entries()) {
+        if (v.expiresAt <= now) {
+            qrLoginStore.delete(k);
+        }
+    }
+}
+
+export function describeUserAgent(ua: string | undefined): string {
+    const raw = (ua || "").trim();
+    if (!raw) return "Unknown browser";
+
+    let browser = "Browser";
+    if (/Edg\//i.test(raw)) browser = "Edge";
+    else if (/Chrome\//i.test(raw) && !/Chromium/i.test(raw)) browser = "Chrome";
+    else if (/Firefox\//i.test(raw)) browser = "Firefox";
+    else if (/Safari\//i.test(raw) && !/Chrome\//i.test(raw)) browser = "Safari";
+
+    let os = "";
+    if (/iPad/i.test(raw)) os = "iPad";
+    else if (/iPhone/i.test(raw)) os = "iPhone";
+    else if (/Android/i.test(raw)) os = "Android";
+    else if (/Windows/i.test(raw)) os = "Windows";
+    else if (/Macintosh|Mac OS X/i.test(raw)) os = "macOS";
+    else if (/Linux/i.test(raw)) os = "Linux";
+
+    return os ? `${browser} on ${os}` : browser;
+}
+
+export function createQrLoginChallenge(userAgent: string | undefined): QrLoginEntry {
+    pruneExpiredQrLogins();
+    // Evict oldest entry if at capacity
+    if (qrLoginStore.size >= QR_LOGIN_MAX_ENTRIES) {
+        const oldestKey = qrLoginStore.keys().next().value;
+        if (oldestKey) qrLoginStore.delete(oldestKey);
+    }
+    const now = Date.now();
+    const entry: QrLoginEntry = {
+        token: Buffer.from(randomBytes(24)).toString("base64url"),
+        pollSecret: Buffer.from(randomBytes(24)).toString("base64url"),
+        status: "pending",
+        deviceLabel: describeUserAgent(userAgent),
+        createdAt: now,
+        expiresAt: now + QR_LOGIN_TTL_MS,
+    };
+    qrLoginStore.set(entry.token, entry);
+    return entry;
+}
+
+export function getQrLoginChallenge(token: string): QrLoginEntry | null {
+    pruneExpiredQrLogins();
+    const entry = qrLoginStore.get(token);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+        qrLoginStore.delete(token);
+        return null;
+    }
+    return entry;
+}
+
+export function approveQrLoginChallenge(token: string, userId: string, shortLived = true): "ok" | "not_found" | "not_pending" {
+    const entry = getQrLoginChallenge(token);
+    if (!entry) return "not_found";
+    if (entry.status !== "pending") return "not_pending";
+    entry.status = "approved";
+    entry.approvedUserId = userId;
+    entry.shortLived = shortLived;
+    return "ok";
+}
+
+export function denyQrLoginChallenge(token: string): "ok" | "not_found" {
+    const entry = getQrLoginChallenge(token);
+    if (!entry) return "not_found";
+    entry.status = "denied";
+    return "ok";
+}
+
+export function verifyAndPollQrLogin(
+    token: string,
+    pollSecret: string,
+): { status: "expired" | "pending" | "denied" | "approved"; entry?: QrLoginEntry } {
+    const entry = getQrLoginChallenge(token);
+    if (!entry || !pollSecret || !safeEqual(entry.pollSecret, pollSecret)) {
+        return { status: "expired" };
+    }
+    if (entry.status === "denied") {
+        qrLoginStore.delete(token);
+        return { status: "denied" };
+    }
+    if (entry.status === "approved" && entry.approvedUserId) {
+        // Single-use: remove immediately so it can never be replayed
+        qrLoginStore.delete(token);
+        return { status: "approved", entry };
+    }
+    return { status: "pending", entry };
+}
+
+/**
+ * Create a genuine BetterAuth session in SQLite for `userId` and return the
+ * properly HMAC-signed `Set-Cookie` header value.
+ */
+export async function issueBetterAuthSessionCookie(
+    userId: string,
+    req: Request,
+    isHttps: boolean,
+    shortLived = true,
+): Promise<string> {
+    const ctx = await auth.$context;
+    const sess = await ctx.internalAdapter.createSession(
+        userId,
+        { request: req, headers: req.headers, context: ctx },
+        shortLived,
+    );
+    const sig = createHmac("sha256", ctx.secret).update(sess.token).digest("base64");
+    const signedValue = encodeURIComponent(`${sess.token}.${sig}`);
+    const cookieCfg = ctx.authCookies.sessionToken;
+    const maxAgeSec = shortLived ? 60 * 60 * 24 : (cookieCfg.options?.maxAge ?? 60 * 60 * 24 * 7);
+    const parts = [
+        `${cookieCfg.name}=${signedValue}`,
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Lax",
+        `Max-Age=${maxAgeSec}`,
+    ];
+    if (isHttps) {
+        parts.push("Secure");
+    }
+    return parts.join("; ");
 }
